@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="holoAccent" format="color" />
+    <attr name="holoBackground" format="color" />
+    <attr name="holoSurface" format="color" />
+    <attr name="holoDivider" format="color" />
+    <attr name="holoTextPrimary" format="color" />
+    <attr name="holoTextSecondary" format="color" />
+</resources>
