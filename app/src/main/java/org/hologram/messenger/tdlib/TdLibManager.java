@@ -199,6 +199,8 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
     private volatile long myUserId = 0;
     private String myFullName = "";
     private String myPhone = "";
+    private volatile boolean myPremium = false;
+    private volatile long myPremiumExpiration = 0L;
     private volatile long activeChatId = 0;
     private final ConcurrentHashMap<Long, String> userStatusTypes = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, Long> userStatusTimes = new ConcurrentHashMap<>();
@@ -374,6 +376,13 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
     public long getMyUserId() { return myUserId; }
     public String getMyFullName() { return myFullName; }
     public String getMyPhone() { return myPhone; }
+    public boolean isMyPremium() { return myPremium; }
+    public long getMyPremiumExpiration() { return myPremiumExpiration; }
+    public void setMyPremiumStatus(boolean premium) { myPremium = premium; }
+    public String getKnownUserName(long userId) {
+        String name = userNames.get(userId);
+        return name == null ? "" : name;
+    }
     public void setActiveChatId(long chatId) { this.activeChatId = chatId; }
     public long getActiveChatId() { return activeChatId; }
 
@@ -426,6 +435,8 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         myUserId = 0L;
         myFullName = "";
         myPhone = "";
+        myPremium = false;
+        myPremiumExpiration = 0L;
         notifyChatsUpdated();
     }
 
@@ -1307,6 +1318,44 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         }
     }
 
+    /** Sends up to 10 photos as one Telegram album; the caption is attached to the first item. */
+    public String sendMediaAlbum(long chatId, List<File> files, String caption, long replyToMessageId,
+                                 int forumTopicId, ActionReply reply) {
+        if (files == null || files.isEmpty() || files.size() > 10 || !canSubmitMessage(chatId)) return null;
+        try {
+            JSONArray contents = new JSONArray();
+            for (int i = 0; i < files.size(); i++) {
+                File file = files.get(i);
+                if (!isValidLocalFile(file)) return null;
+                JSONObject content = newMediaContent("Photo", "photo", file, new JSONObject());
+                String itemCaption = i == 0 && caption != null ? caption : "";
+                content.put("caption", formattedText(TextFormatHelper.parseMarkdownForTdLib(itemCaption)));
+                content.put("show_caption_above_media", false);
+                content.put("self_destruct_type", JSONObject.NULL);
+                content.put("has_spoiler", false);
+                contents.put(content);
+            }
+            JSONObject request = new JSONObject().put("@type", "sendMessageAlbum")
+                    .put("chat_id", chatId).put("input_message_contents", contents);
+            if (forumTopicId > 0) request.put("topic_id", MessageRequests.topic(forumTopicId));
+            if (replyToMessageId > 0) {
+                request.put("reply_to", new JSONObject().put("@type", "inputMessageReplyToMessage")
+                        .put("message_id", replyToMessageId));
+            }
+            return requestAction(request, reply, (tag, result) -> {
+                JSONArray messages = result == null ? null : result.optJSONArray("messages");
+                if (messages != null) {
+                    for (int i = 0; i < messages.length(); i++) {
+                        JSONObject item = messages.optJSONObject(i);
+                        if (item != null) notifySentMessage(parseMessage(item), 0L);
+                    }
+                }
+            }, UPLOAD_TIMEOUT_MS);
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
     public String sendRecording(long chatId, File file, int duration, int side, boolean video, long replyToMessageId,
                                 ActionReply reply) {
         return sendRecording(chatId, file, duration, side, video, replyToMessageId, 0, reply);
@@ -1859,6 +1908,10 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                 if (uid == myUserId) {
                     myFullName = full;
                     myPhone = user.optString("phone_number", "");
+                    myPremium = user.optBoolean("is_premium", myPremium);
+                    if (user.has("premium_expiration_date")) {
+                        myPremiumExpiration = user.optLong("premium_expiration_date", myPremiumExpiration);
+                    }
                 }
             }
         } else if ("updateUserStatus".equals(type)) {
@@ -1879,6 +1932,8 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
             String ln = obj.optString("last_name", "");
             myFullName = (fn + " " + ln).trim();
             myPhone = obj.optString("phone_number", "");
+            myPremium = obj.optBoolean("is_premium", false);
+            myPremiumExpiration = obj.optLong("premium_expiration_date", 0L);
             userNames.put(myUserId, myFullName);
         } else if ("updateNewChat".equals(type)) {
             JSONObject chat = obj.optJSONObject("chat");
@@ -2077,6 +2132,7 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                         updated.senderId = cached.senderId;
                         updated.senderUserId = cached.senderUserId;
                         updated.senderName = cached.senderName;
+                        updated.mediaAlbumId = cached.mediaAlbumId;
                         updated.isSending = cached.isSending;
                         updated.sendFailed = cached.sendFailed;
                         updated.canRetrySend = cached.canRetrySend;
@@ -2926,6 +2982,7 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         long id = msgObj.optLong("id");
         long chatId = msgObj.optLong("chat_id");
         MessageItem m = new MessageItem(id, chatId);
+        m.mediaAlbumId = msgObj.optLong("media_album_id", 0L);
         m.date = msgObj.optLong("date", 0);
         m.editDate = msgObj.optLong("edit_date", 0);
         m.isOutgoing = msgObj.optBoolean("is_outgoing", false);

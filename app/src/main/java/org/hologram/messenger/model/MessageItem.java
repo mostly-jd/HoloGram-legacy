@@ -13,6 +13,7 @@ public class MessageItem {
 
     public long id;
     public long chatId;
+    public long mediaAlbumId;
     public long senderId;
     public long senderUserId;
     public String senderName;

@@ -7,7 +7,9 @@ import android.graphics.Typeface;
 import android.text.Editable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.TextPaint;
 import android.text.style.BackgroundColorSpan;
+import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.QuoteSpan;
 import android.text.style.ReplacementSpan;
@@ -16,10 +18,12 @@ import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
 import android.text.style.URLSpan;
 import android.text.style.UnderlineSpan;
+import android.view.View;
 import android.widget.TextView;
 
 import org.hologram.messenger.model.StickerAsset;
 import org.hologram.messenger.tdlib.TdLibManager;
+import org.hologram.messenger.ui.ThemeManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -154,8 +158,10 @@ public final class TextFormatHelper {
                     sb.setSpan(new TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     sb.setSpan(new BackgroundColorSpan(0x33888888), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 } else if ("textEntityTypeSpoiler".equals(eType)) {
-                    sb.setSpan(new BackgroundColorSpan(0xFF333333), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    sb.setSpan(new ForegroundColorSpan(0xFF999999), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    if (org.hologram.messenger.util.SettingsStore.premiumClientPack()) {
+                        int hidden = ThemeManager.isHoloDark() ? 0xFF2D3940 : 0xFFB5C4CC;
+                        sb.setSpan(new SpoilerSpan(hidden), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
                 } else if ("textEntityTypeBlockQuote".equals(eType)
                         || "textEntityTypeExpandableBlockQuote".equals(eType)) {
                     sb.setSpan(new QuoteSpan(0xFF33B5E5), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -185,6 +191,41 @@ public final class TextFormatHelper {
             return sb;
         } catch (Exception e) {
             return text;
+        }
+    }
+
+    public static boolean needsLinkMovement(String entitiesJson) {
+        return entitiesJson != null && (entitiesJson.contains("Url") || entitiesJson.contains("Spoiler"));
+    }
+
+    /** Hidden-until-tapped spoiler; links and spoilers share LinkMovementMethod. */
+    public static final class SpoilerSpan extends ClickableSpan {
+        private final int hiddenColor;
+        private boolean revealed;
+
+        SpoilerSpan(int hiddenColor) {
+            this.hiddenColor = hiddenColor;
+        }
+
+        public boolean isRevealed() {
+            return revealed;
+        }
+
+        @Override
+        public void updateDrawState(TextPaint ds) {
+            if (revealed) {
+                ds.bgColor = 0;
+            } else {
+                ds.bgColor = hiddenColor;
+                ds.setColor(hiddenColor);
+            }
+            ds.setUnderlineText(false);
+        }
+
+        @Override
+        public void onClick(View widget) {
+            revealed = !revealed;
+            if (widget != null) widget.invalidate();
         }
     }
 

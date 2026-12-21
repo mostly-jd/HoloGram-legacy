@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -77,6 +78,9 @@
             android:screenOrientation="portrait" />
 
         <activity android:name=".ui.StickerPickerActivity" android:exported="false" />
+        <activity android:name=".ui.ImagePickerActivity" android:exported="false" />
+        <activity android:name=".ui.LockActivity" android:exported="false" />
+        <activity android:name=".ui.SettingsSectionActivity" android:exported="false" />
         <activity android:name=".ui.GlobalSearchActivity" android:exported="false" />
         <activity android:name=".ui.RichPostActivity" android:exported="false" android:label="@string/rich_post_title" />
 

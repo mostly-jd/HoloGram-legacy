@@ -52,6 +52,7 @@ import org.hologram.messenger.util.AudioInfo;
 import org.hologram.messenger.util.BitmapMemoryCache;
 import org.hologram.messenger.util.MemoryBudget;
 import org.hologram.messenger.util.MediaExport;
+import org.hologram.messenger.util.SettingsStore;
 import org.hologram.messenger.util.TextFormatHelper;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -77,6 +78,7 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
     private static final int REQ_RECORD_MESSAGE = 104;
     private static final int REQ_PICK_SONG = 105;
     private static final int REQ_STICKER = 106;
+    private static final int REQ_PICK_MULTI_PHOTO = 107;
     private static final int INITIAL_HISTORY_LIMIT = 60;
     private static final int OLDER_HISTORY_BATCH = 100;
     private static final int HISTORY_PREFETCH_DISTANCE = 8;
@@ -226,20 +228,14 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         setupFormatButton(R.id.btn_fmt_spoiler, "||");
 
         btnSend = (ImageButton) findViewById(R.id.btn_send);
-        btnSend.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                TextFormatHelper.FormattedPayload txt = TextFormatHelper.composerText(etMessage.getText());
-                if (txt.text.trim().isEmpty()) return;
-                if (!TdLibManager.getInstance().sendFormattedMessage(chatId, txt, replyToMessageId, activeTopicId)) {
-                    Toast.makeText(ChatActivity.this, R.string.chat_send_unavailable, Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                etMessage.setText("");
-                hideInlineResults();
-                replyToMessageId = 0;
-                tvReplyBanner.setVisibility(View.GONE);
+        btnSend.setOnClickListener(v -> sendCurrentText());
+        etMessage.setOnKeyListener((v, keyCode, event) -> {
+            if (SettingsStore.sendOnEnter() && keyCode == android.view.KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == android.view.KeyEvent.ACTION_DOWN && !event.isShiftPressed()) {
+                sendCurrentText();
+                return true;
             }
+            return false;
         });
 
         btnAttach = (ImageButton) findViewById(R.id.btn_attach);
@@ -824,22 +820,37 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         });
     }
 
+    private void sendCurrentText() {
+        TextFormatHelper.FormattedPayload txt = TextFormatHelper.composerText(etMessage.getText());
+        if (txt.text.trim().isEmpty()) return;
+        if (!TdLibManager.getInstance().sendFormattedMessage(chatId, txt, replyToMessageId, activeTopicId)) {
+            Toast.makeText(ChatActivity.this, R.string.chat_send_unavailable, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        etMessage.setText("");
+        hideInlineResults();
+        replyToMessageId = 0;
+        tvReplyBanner.setVisibility(View.GONE);
+    }
+
     private void showAttachmentChooser() {
-        String[] options = {getString(R.string.attachment_photo), getString(R.string.attachment_video),
+        String[] options = {getString(R.string.attachment_photos_multi), getString(R.string.attachment_photo),
+                getString(R.string.attachment_video),
                 getString(R.string.record_telescope), getString(R.string.record_voice_action),
                 getString(R.string.attachment_song), getString(R.string.attachment_file), getString(R.string.poll_create),
                 getString(R.string.rich_post_compose)};
         new AlertDialog.Builder(this).setTitle(R.string.attachment_title).setItems(options, (dialog, which) -> {
-            if (which == 0) pickAttachment("image/*", REQ_PICK_PHOTO);
-            else if (which == 1) pickAttachment("video/*", REQ_PICK_VIDEO);
-            else if (which == 2 || which == 3) startActivityForResult(new Intent(this, RecordingActivity.class)
-                    .putExtra(RecordingActivity.EXTRA_VIDEO, which == 2)
+            if (which == 0) startActivityForResult(new Intent(this, ImagePickerActivity.class), REQ_PICK_MULTI_PHOTO);
+            else if (which == 1) pickAttachment("image/*", REQ_PICK_PHOTO);
+            else if (which == 2) pickAttachment("video/*", REQ_PICK_VIDEO);
+            else if (which == 3 || which == 4) startActivityForResult(new Intent(this, RecordingActivity.class)
+                    .putExtra(RecordingActivity.EXTRA_VIDEO, which == 3)
                     .putExtra(RecordingActivity.EXTRA_CHAT_ID, chatId)
                     .putExtra(RecordingActivity.EXTRA_REPLY_ID, replyToMessageId)
                     .putExtra(RecordingActivity.EXTRA_TOPIC_ID, activeTopicId), REQ_RECORD_MESSAGE);
-            else if (which == 4) pickAttachment("audio/*", REQ_PICK_SONG);
-            else if (which == 5) pickAttachment("*/*", REQ_PICK_FILE);
-            else if (which == 6) {
+            else if (which == 5) pickAttachment("audio/*", REQ_PICK_SONG);
+            else if (which == 6) pickAttachment("*/*", REQ_PICK_FILE);
+            else if (which == 7) {
                 ChatItem chat = TdLibManager.getInstance().getChat(chatId);
                 long reply = replyToMessageId;
                 PollComposer.show(this, chatId, reply, activeTopicId, chat != null && chat.isChannel, () -> clearReply(reply));
@@ -1545,6 +1556,13 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
             startActivity(MusicPlayerActivity.forSong(this, msg));
             return;
         }
+        List<MessageItem> album = adapter.getAlbumForMessage(msg);
+        if (album != null) {
+            int index = album.indexOf(msg);
+            if (index < 0) index = 0;
+            startActivity(MediaViewerActivity.forAlbum(this, album, index));
+            return;
+        }
         startActivity(MediaViewerActivity.forMedia(this, msg));
     }
 
@@ -1585,6 +1603,11 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         if (data == null) return;
         if (requestCode == REQ_STICKER) {
             acceptSticker(data);
+            return;
+        }
+        if (requestCode == REQ_PICK_MULTI_PHOTO) {
+            ArrayList<String> selected = data.getStringArrayListExtra(ImagePickerActivity.EXTRA_PATHS);
+            if (selected != null && !selected.isEmpty()) preparePhotoAlbum(selected);
             return;
         }
         Uri uri = data.getData();
@@ -1676,6 +1699,74 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
                 }
             });
         }, "PrepareAttachment").start();
+    }
+
+    private void preparePhotoAlbum(List<String> selectedPaths) {
+        String draft = etMessage.getText().toString();
+        long replyId = replyToMessageId;
+        int topicId = activeTopicId;
+        long targetChatId = chatId;
+        Context context = getApplicationContext();
+        preparingAttachment = true;
+        refreshSendControls();
+        invalidateOptionsMenu();
+        new Thread(() -> {
+            List<AttachmentFile> staged = new ArrayList<>();
+            boolean started = false;
+            int error = 0;
+            try {
+                List<File> files = new ArrayList<>();
+                for (String path : selectedPaths) {
+                    File source = new File(path);
+                    if (!source.isFile() || !source.canRead() || source.length() <= 0) continue;
+                    AttachmentFile attachment = AttachmentFile.open(context, Uri.fromFile(source), ".jpg");
+                    staged.add(attachment);
+                    files.add(attachment.file);
+                    if (files.size() >= 10) break;
+                }
+                if (files.isEmpty()) {
+                    error = R.string.attachment_unreadable;
+                } else {
+                    TdLibManager manager = TdLibManager.getInstance();
+                    String request;
+                    if (files.size() == 1) {
+                        request = manager.sendMediaMessage(targetChatId, MessageItem.MEDIA_PHOTO, files.get(0),
+                                draft.trim(), replyId, topicId) ? "ok" : null;
+                    } else {
+                        request = manager.sendMediaAlbum(targetChatId, files, draft.trim(), replyId, topicId,
+                                (tag, result) -> {
+                                    if (destroyed || isFinishing()) return;
+                                    if (result != null && "error".equals(result.optString("@type"))) {
+                                        Toast.makeText(ChatActivity.this,
+                                                actionError(result, R.string.attachment_send_failed),
+                                                Toast.LENGTH_SHORT).show();
+                                    }
+                                });
+                    }
+                    if (request == null) error = R.string.attachment_send_failed;
+                    else started = true;
+                }
+            } catch (IOException | RuntimeException e) {
+                error = R.string.attachment_unreadable;
+            }
+            if (!started) {
+                for (AttachmentFile attachment : staged) attachment.discard();
+            }
+            final int result = error;
+            runOnUiThread(() -> {
+                if (result != 0) Toast.makeText(context, result, Toast.LENGTH_SHORT).show();
+                if (destroyed || isFinishing()) return;
+                preparingAttachment = false;
+                refreshSendControls();
+                invalidateOptionsMenu();
+                if (result != 0) return;
+                if (draft.contentEquals(etMessage.getText())) etMessage.setText("");
+                if (replyId == replyToMessageId) {
+                    replyToMessageId = 0;
+                    tvReplyBanner.setVisibility(View.GONE);
+                }
+            });
+        }, "PreparePhotoAlbum").start();
     }
 
     @Override public void onAuthorizationStateChanged(String stateType, String extraHint) {}
@@ -1844,19 +1935,23 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         for (int i = lvMessages.getFirstVisiblePosition(); i <= lvMessages.getLastVisiblePosition(); i++) {
             MessageItem item = adapter.getItem(i);
             if (item == null) continue;
-            if (item.mediaFileId == fileId && !localPath.equals(item.mediaPhotoPath)) {
-                item.mediaPhotoPath = localPath;
-                changed = true;
-            }
-            if (item.fullMediaFileId == fileId && !localPath.equals(item.fullMediaPath)) {
-                item.fullMediaPath = localPath;
-                changed = true;
-            }
-            if (item.isViewOnce || item.isExpired) {
-                String preserved = TdLibManager.getInstance().getPreservedViewOncePath(item.chatId, item.id);
-                if (preserved != null && !preserved.equals(item.fullMediaPath)) {
-                    item.fullMediaPath = preserved;
+            List<MessageItem> album = adapter.getAlbumForMessage(item);
+            List<MessageItem> candidates = album != null ? album : java.util.Collections.singletonList(item);
+            for (MessageItem entry : candidates) {
+                if (entry.mediaFileId == fileId && !localPath.equals(entry.mediaPhotoPath)) {
+                    entry.mediaPhotoPath = localPath;
                     changed = true;
+                }
+                if (entry.fullMediaFileId == fileId && !localPath.equals(entry.fullMediaPath)) {
+                    entry.fullMediaPath = localPath;
+                    changed = true;
+                }
+                if (entry.isViewOnce || entry.isExpired) {
+                    String preserved = TdLibManager.getInstance().getPreservedViewOncePath(entry.chatId, entry.id);
+                    if (preserved != null && !preserved.equals(entry.fullMediaPath)) {
+                        entry.fullMediaPath = preserved;
+                        changed = true;
+                    }
                 }
             }
         }

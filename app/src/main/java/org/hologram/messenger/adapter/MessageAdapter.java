@@ -14,6 +14,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -26,6 +27,7 @@ import org.hologram.messenger.tdlib.TdLibManager;
 import org.hologram.messenger.ui.ThemeManager;
 import org.hologram.messenger.util.BitmapMemoryCache;
 import org.hologram.messenger.util.CircularThumbnail;
+import org.hologram.messenger.util.SettingsStore;
 import org.hologram.messenger.util.StickerArtwork;
 import org.hologram.messenger.util.TextFormatHelper;
 
@@ -33,6 +35,7 @@ import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -52,7 +55,9 @@ public class MessageAdapter extends BaseAdapter {
 
     private final LayoutInflater inflater;
     private final List<MessageItem> messages = new ArrayList<>();
+    private final List<List<MessageItem>> rows = new ArrayList<>();
     private final LongSparseArray<Integer> indexById = new LongSparseArray<>();
+    private final HashMap<Long, Integer> rowByMessageId = new HashMap<>();
     private final Set<Long> pendingPolls = new HashSet<>();
     private final Set<Long> pendingBotActions = new HashSet<>();
     private final LruCache<Long, MessageItem> replyPreviews = new LruCache<>(16);
@@ -68,7 +73,47 @@ public class MessageAdapter extends BaseAdapter {
         this.inflater = LayoutInflater.from(context);
     }
 
-    public MessageItem getMessage(long id) { return getItem(findPositionById(id)); }
+    private boolean isSameAlbum(MessageItem first, MessageItem second) {
+        return first != null && second != null && first.mediaAlbumId != 0L
+                && first.mediaAlbumId == second.mediaAlbumId
+                && first.chatId == second.chatId && first.isOutgoing == second.isOutgoing
+                && first.senderId == second.senderId && first.senderUserId == second.senderUserId;
+    }
+
+    private void rebuildRows() {
+        rows.clear();
+        rowByMessageId.clear();
+        boolean groupAlbums = SettingsStore.premiumClientPack();
+        List<MessageItem> current = null;
+        for (MessageItem message : messages) {
+            if (groupAlbums && current != null && isSameAlbum(current.get(0), message) && current.size() < 10) {
+                current.add(message);
+            } else {
+                current = new ArrayList<>(1);
+                current.add(message);
+                rows.add(current);
+            }
+        }
+        for (int r = 0; r < rows.size(); r++) {
+            for (MessageItem item : rows.get(r)) rowByMessageId.put(item.id, r);
+        }
+    }
+
+    public MessageItem getMessage(long id) {
+        Integer index = indexById.get(id);
+        if (index == null) return null;
+        int messageIndex = index - windowStart;
+        if (messageIndex < 0 || messageIndex >= messages.size()) return null;
+        return messages.get(messageIndex);
+    }
+
+    public List<MessageItem> getAlbumForMessage(MessageItem message) {
+        if (message == null) return null;
+        Integer rowIndex = rowByMessageId.get(message.id);
+        if (rowIndex == null || rowIndex < 0 || rowIndex >= rows.size()) return null;
+        List<MessageItem> row = rows.get(rowIndex);
+        return row.size() > 1 ? new ArrayList<>(row) : null;
+    }
 
     public void refreshCustomEmoji() {
         emojiRevision++;
@@ -110,13 +155,14 @@ public class MessageAdapter extends BaseAdapter {
         if (changed) notifyDataSetChanged();
     }
 
-    private boolean isGroupedWith(int first, int second) {
-        if (first < 0 || second < 0 || first >= messages.size() || second >= messages.size()) return false;
-        MessageItem a = messages.get(first);
-        MessageItem b = messages.get(second);
+    private boolean isGroupedWith(int firstRow, int secondRow) {
+        if (firstRow < 0 || secondRow < 0 || firstRow >= rows.size() || secondRow >= rows.size()) return false;
+        MessageItem a = rows.get(firstRow).get(0);
+        MessageItem b = rows.get(secondRow).get(0);
         if (a.isOutgoing != b.isOutgoing) return false;
         if (a.senderId != b.senderId || a.senderUserId != b.senderUserId) return false;
         if (!a.isOutgoing && !TextUtils.equals(a.senderName, b.senderName)) return false;
+        if (a.mediaAlbumId != 0L || b.mediaAlbumId != 0L) return false;
         long diff = b.date - a.date;
         return diff >= 0 && diff <= 300L;
     }
@@ -127,8 +173,8 @@ public class MessageAdapter extends BaseAdapter {
     }
 
     public int findPositionById(long msgId) {
-        Integer index = indexById.get(msgId);
-        return index == null ? -1 : index - windowStart;
+        Integer row = rowByMessageId.get(msgId);
+        return row == null ? -1 : row;
     }
 
     public void setMessages(List<MessageItem> list) {
@@ -145,18 +191,21 @@ public class MessageAdapter extends BaseAdapter {
             }
         }
         trimWindow(false);
+        rebuildRows();
         notifyDataSetChanged();
     }
 
     public void appendMessage(MessageItem msg) {
-        int existing = findPositionById(msg.id);
-        if (existing >= 0) {
-            messages.set(existing, msg);
+        Integer existingIndex = indexById.get(msg.id);
+        int messageIndex = existingIndex == null ? -1 : existingIndex - windowStart;
+        if (messageIndex >= 0 && messageIndex < messages.size()) {
+            messages.set(messageIndex, msg);
         } else {
             indexById.put(msg.id, windowStart + messages.size());
             messages.add(msg);
             trimWindow(false);
         }
+        rebuildRows();
         notifyDataSetChanged();
     }
 
@@ -175,13 +224,17 @@ public class MessageAdapter extends BaseAdapter {
         for (int i = 0; i < fresh.size(); i++) indexById.put(fresh.get(i).id, windowStart + i);
         messages.addAll(0, fresh);
         boolean trimmed = trimWindow(true);
+        rebuildRows();
         notifyDataSetChanged();
         return trimmed;
     }
 
     public void setWindowLimit(int limit, boolean keepOldest) {
         windowLimit = limit;
-        if (trimWindow(keepOldest)) notifyDataSetChanged();
+        if (trimWindow(keepOldest)) {
+            rebuildRows();
+            notifyDataSetChanged();
+        }
     }
 
     private boolean trimWindow(boolean keepOldest) {
@@ -206,7 +259,6 @@ public class MessageAdapter extends BaseAdapter {
             }
         }
         if (!changed) return;
-        // Compact the visible window once, even when Telegram removes many IDs.
         int kept = 0;
         for (int i = 0; i < messages.size(); i++) {
             MessageItem message = messages.get(i);
@@ -218,6 +270,7 @@ public class MessageAdapter extends BaseAdapter {
             kept++;
         }
         messages.subList(kept, messages.size()).clear();
+        rebuildRows();
         notifyDataSetChanged();
     }
 
@@ -227,25 +280,33 @@ public class MessageAdapter extends BaseAdapter {
     }
 
     public void replaceEditedMessage(MessageItem message) {
-        int position = findPositionById(message.id);
+        Integer messageIndexRaw = indexById.get(message.id);
+        int messageIndex = messageIndexRaw == null ? -1 : messageIndexRaw - windowStart;
         boolean hasPreview = replyPreviews.get(message.id) != null;
-        if (position >= 0) {
-            messages.set(position, message);
+        boolean present = messageIndex >= 0 && messageIndex < messages.size();
+        if (present) {
+            messages.set(messageIndex, message);
         }
         if (hasPreview) replyPreviews.put(message.id, message);
-        if (position >= 0 || hasPreview) notifyDataSetChanged();
+        if (present || hasPreview) {
+            rebuildRows();
+            notifyDataSetChanged();
+        }
     }
 
     @Override
-    public int getCount() { return messages.size(); }
+    public int getCount() { return rows.size(); }
 
     @Override
     public MessageItem getItem(int position) {
-        return (position >= 0 && position < messages.size()) ? messages.get(position) : null;
+        return (position >= 0 && position < rows.size() && !rows.get(position).isEmpty())
+                ? rows.get(position).get(0) : null;
     }
 
     @Override
-    public long getItemId(int position) { return messages.get(position).id; }
+    public long getItemId(int position) {
+        return getItem(position) == null ? 0L : getItem(position).id;
+    }
 
     @Override public boolean hasStableIds() { return true; }
 
@@ -253,11 +314,31 @@ public class MessageAdapter extends BaseAdapter {
     public int getViewTypeCount() { return 2; }
 
     @Override
-    public int getItemViewType(int position) { return messages.get(position).isOutgoing ? TYPE_OUT : TYPE_IN; }
+    public int getItemViewType(int position) {
+        MessageItem first = rows.get(position).get(0);
+        return first.isOutgoing ? TYPE_OUT : TYPE_IN;
+    }
 
     @Override
     public View getView(int position, View convertView, ViewGroup parent) {
-        final MessageItem msg = messages.get(position);
+        final List<MessageItem> rowGroup = rows.get(position);
+        final MessageItem msg = rowGroup.get(0);
+        final boolean isAlbum = rowGroup.size() > 1;
+        MessageItem captionMsg = msg;
+        for (MessageItem candidate : rowGroup) {
+            if (candidate.text != null && candidate.text.length() > 0) { captionMsg = candidate; break; }
+        }
+        long latestDate = 0L;
+        long latestEdit = 0L;
+        boolean allRead = true;
+        for (MessageItem item : rowGroup) {
+            if (item.date > latestDate) latestDate = item.editDate > 0 && item.date > latestDate ? item.date : Math.max(latestDate, item.date);
+            if (item.editDate > latestEdit) latestEdit = item.editDate;
+            if (!item.isRead) allRead = false;
+        }
+        MessageItem timeMsg = rowGroup.get(rowGroup.size() - 1);
+        latestDate = Math.max(latestDate, timeMsg.date);
+
         int type = getItemViewType(position);
         ViewHolder vh;
 
@@ -266,6 +347,7 @@ public class MessageAdapter extends BaseAdapter {
             convertView = inflater.inflate(layoutId, parent, false);
             vh = new ViewHolder();
             vh.row = (LinearLayout) convertView;
+            vh.bubbleColumn = (LinearLayout) convertView.findViewById(R.id.layout_bubble_column);
             vh.bubble = (LinearLayout) convertView.findViewById(R.id.layout_bubble);
             vh.bubblePadding = vh.bubble.getPaddingLeft();
             vh.replyQuote = convertView.findViewById(R.id.layout_reply_quote);
@@ -276,6 +358,7 @@ public class MessageAdapter extends BaseAdapter {
             vh.photoWidth = vh.photo.getLayoutParams().width;
             vh.photoHeight = vh.photo.getLayoutParams().height;
             vh.mediaBadge = (TextView) convertView.findViewById(R.id.tv_media_badge);
+            vh.album = (LinearLayout) convertView.findViewById(R.id.layout_album);
             vh.text = (TextView) convertView.findViewById(R.id.tv_message_text);
             vh.bodyTextSize = vh.text.getTextSize();
             vh.bodyGravity = vh.text.getGravity();
@@ -290,16 +373,19 @@ public class MessageAdapter extends BaseAdapter {
         }
 
         Context ctx = convertView.getContext();
-        boolean dark = ThemeManager.isHoloDark();
-        boolean sticker = msg.mediaType == MessageItem.MEDIA_STICKER;
-        boolean roundVideo = msg.mediaType == MessageItem.MEDIA_VIDEO_NOTE;
+        boolean sticker = !isAlbum && msg.mediaType == MessageItem.MEDIA_STICKER;
+        boolean roundVideo = !isAlbum && msg.mediaType == MessageItem.MEDIA_VIDEO_NOTE;
         boolean nakedMedia = sticker || roundVideo;
         boolean groupedWithPrevious = isGroupedWith(position - 1, position);
         boolean groupedWithNext = isGroupedWith(position, position + 1);
         vh.row.setPadding(vh.row.getPaddingLeft(), groupedWithPrevious ? dp(ctx, 1) : dp(ctx, 3),
                 vh.row.getPaddingRight(), groupedWithNext ? dp(ctx, 1) : dp(ctx, 3));
 
-        if (msg.id == highlightedMessageId && highlightedMessageId != 0L) {
+        boolean highlighted = false;
+        if (highlightedMessageId != 0L) {
+            for (MessageItem item : rowGroup) if (item.id == highlightedMessageId) { highlighted = true; break; }
+        }
+        if (highlighted) {
             convertView.setBackgroundColor(ThemeManager.getSelectionColor(ctx));
         } else {
             convertView.setBackgroundColor(Color.TRANSPARENT);
@@ -318,17 +404,17 @@ public class MessageAdapter extends BaseAdapter {
             vh.time.setTextColor(overlayTime ? ColorStateList.valueOf(Color.WHITE) : vh.timeColors);
             vh.time.setPadding(overlayTime ? dp(ctx, 6) : 0, overlayTime ? dp(ctx, 2) : 0,
                     overlayTime ? dp(ctx, 6) : 0, overlayTime ? dp(ctx, 2) : 0);
-            android.widget.LinearLayout.LayoutParams timeParams =
-                    (android.widget.LinearLayout.LayoutParams) vh.time.getLayoutParams();
+            LinearLayout.LayoutParams timeParams = (LinearLayout.LayoutParams) vh.time.getLayoutParams();
             timeParams.gravity = Gravity.END;
             timeParams.topMargin = roundVideo ? -dp(ctx, 22) : dp(ctx, 2);
             timeParams.rightMargin = roundVideo ? dp(ctx, 4) : 0;
             vh.time.setLayoutParams(timeParams);
             vh.text.setGravity(sticker ? Gravity.CENTER : vh.bodyGravity);
-            vh.text.setTextSize(TypedValue.COMPLEX_UNIT_PX, sticker ? dp(ctx, 44) : vh.bodyTextSize);
             vh.text.setMinWidth(sticker ? dp(ctx, 108) : 0);
             vh.text.setMinHeight(sticker ? dp(ctx, 80) : 0);
         }
+        vh.text.setTextSize(TypedValue.COMPLEX_UNIT_PX,
+                sticker ? dp(ctx, 44) : vh.bodyTextSize * SettingsStore.textScale());
         if (vh.sender != null) {
             boolean named = msg.senderName != null && !msg.senderName.isEmpty();
             boolean sentAsChat = msg.senderId != 0L && msg.senderUserId == 0L;
@@ -375,130 +461,149 @@ public class MessageAdapter extends BaseAdapter {
             vh.replyQuote.setOnClickListener(null);
         }
 
-        // Media thumbnail & full-screen click
+        // Media thumbnail & full-screen click (or album grid)
         boolean artworkSticker = sticker && msg.sticker != null;
         if (vh.artwork != null && (!artworkSticker || vh.artwork.fileId() != msg.sticker.fileId)) {
             vh.artwork.close();
             vh.artwork = null;
         }
-        if (artworkSticker && vh.artwork == null) vh.artwork = new StickerArtwork(vh.photo, msg.sticker, dp(ctx, 160), false);
-        String thumbPath = artworkSticker ? null : msg.mediaPhotoPath;
-        if (!artworkSticker && thumbPath == null && msg.mediaFileId > 0) {
-            thumbPath = TdLibManager.getInstance().getCompletedFilePath(msg.mediaFileId);
-            if (thumbPath != null) msg.mediaPhotoPath = thumbPath;
-            else TdLibManager.getInstance().downloadFile(msg.mediaFileId, 8);
-        }
-        if (thumbPath == null && msg.mediaType == MessageItem.MEDIA_PHOTO) {
-            if (msg.fullMediaFileId > 0) {
-                thumbPath = TdLibManager.getInstance().getCompletedFilePath(msg.fullMediaFileId);
+        if (isAlbum) {
+            if (vh.artwork != null) {
+                vh.artwork.close();
+                vh.artwork = null;
             }
-            if (thumbPath == null && msg.fullMediaPath != null && msg.fullMediaPath.length() > 0
-                    && new File(msg.fullMediaPath).isFile()) {
-                thumbPath = msg.fullMediaPath;
+            vh.photo.setVisibility(View.GONE);
+            vh.photo.setOnClickListener(null);
+            if (vh.album != null) {
+                vh.album.setVisibility(View.VISIBLE);
+                bindAlbum(vh.album, rowGroup, convertView, ctx);
             }
-            if (thumbPath == null && msg.isViewOnce) {
-                thumbPath = TdLibManager.getInstance().getPreservedViewOncePath(msg.chatId, msg.id);
+        } else {
+            if (vh.album != null && vh.album.getVisibility() != View.GONE) {
+                vh.album.removeAllViews();
+                vh.album.setVisibility(View.GONE);
             }
-        }
+            if (artworkSticker && vh.artwork == null) vh.artwork = new StickerArtwork(vh.photo, msg.sticker, dp(ctx, 160), false);
+            String thumbPath = artworkSticker ? null : msg.mediaPhotoPath;
+            if (!artworkSticker && thumbPath == null && msg.mediaFileId > 0) {
+                thumbPath = TdLibManager.getInstance().getCompletedFilePath(msg.mediaFileId);
+                if (thumbPath != null) msg.mediaPhotoPath = thumbPath;
+                else TdLibManager.getInstance().downloadFile(msg.mediaFileId, 8);
+            }
+            if (thumbPath == null && msg.mediaType == MessageItem.MEDIA_PHOTO) {
+                if (msg.fullMediaFileId > 0) {
+                    thumbPath = TdLibManager.getInstance().getCompletedFilePath(msg.fullMediaFileId);
+                }
+                if (thumbPath == null && msg.fullMediaPath != null && msg.fullMediaPath.length() > 0
+                        && new File(msg.fullMediaPath).isFile()) {
+                    thumbPath = msg.fullMediaPath;
+                }
+                if (thumbPath == null && msg.isViewOnce) {
+                    thumbPath = TdLibManager.getInstance().getPreservedViewOncePath(msg.chatId, msg.id);
+                }
+            }
 
-        int previewSize = roundVideo || sticker ? 256 : 360;
-        final boolean hasThumb = thumbPath != null && thumbPath.length() > 0;
+            int previewSize = roundVideo || sticker ? 256 : 360;
+            final boolean hasThumb = thumbPath != null && thumbPath.length() > 0;
 
-        if (hasThumb || artworkSticker || roundVideo) {
-            ViewGroup.LayoutParams params = vh.photo.getLayoutParams();
-            int width = vh.photoWidth;
-            int height = vh.photoHeight;
-            if (roundVideo) {
-                int side = dp(ctx, 176);
-                width = side;
-                height = side;
-            } else if (sticker) {
-                int max = dp(ctx, 160);
-                int imageWidth = msg.stickerWidth > 0 ? msg.stickerWidth : 1;
-                int imageHeight = msg.stickerHeight > 0 ? msg.stickerHeight : 1;
-                int side = Math.max(imageWidth, imageHeight);
-                width = Math.max(1, (int) ((long) max * imageWidth / side));
-                height = Math.max(1, (int) ((long) max * imageHeight / side));
-            }
-            if (params.width != width || params.height != height) {
-                params.width = width;
-                params.height = height;
-                vh.photo.setLayoutParams(params);
-            }
-            vh.photo.setScaleType(sticker ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
-            vh.photo.setContentDescription(sticker ? ctx.getString(R.string.sticker_label)
-                    : roundVideo ? ctx.getString(R.string.play_video_note) : null);
-            vh.photo.setVisibility(View.VISIBLE);
-            if (artworkSticker) {
-                vh.photo.setTag(null);
-                vh.photo.setBackgroundResource(0);
-                vh.photo.setImageDrawable(vh.artwork);
-            } else if (hasThumb) {
+            if (hasThumb || artworkSticker || roundVideo) {
+                ViewGroup.LayoutParams params = vh.photo.getLayoutParams();
+                int width = vh.photoWidth;
+                int height = vh.photoHeight;
                 if (roundVideo) {
+                    int side = dp(ctx, 176);
+                    width = side;
+                    height = side;
+                } else if (sticker) {
+                    int max = dp(ctx, 160);
+                    int imageWidth = msg.stickerWidth > 0 ? msg.stickerWidth : 1;
+                    int imageHeight = msg.stickerHeight > 0 ? msg.stickerHeight : 1;
+                    int side = Math.max(imageWidth, imageHeight);
+                    width = Math.max(1, (int) ((long) max * imageWidth / side));
+                    height = Math.max(1, (int) ((long) max * imageHeight / side));
+                }
+                if (params.width != width || params.height != height) {
+                    params.width = width;
+                    params.height = height;
+                    vh.photo.setLayoutParams(params);
+                }
+                vh.photo.setScaleType(sticker ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+                vh.photo.setContentDescription(sticker ? ctx.getString(R.string.sticker_label)
+                        : roundVideo ? ctx.getString(R.string.play_video_note) : null);
+                vh.photo.setVisibility(View.VISIBLE);
+                if (artworkSticker) {
+                    vh.photo.setTag(null);
+                    vh.photo.setBackgroundResource(0);
+                    vh.photo.setImageDrawable(vh.artwork);
+                } else if (hasThumb) {
+                    if (roundVideo) {
+                        vh.photo.setBackgroundResource(R.drawable.video_note_placeholder);
+                        vh.photo.setScaleType(ImageView.ScaleType.CENTER);
+                        vh.photo.setImageResource(android.R.drawable.ic_media_play);
+                    }
+                    BitmapMemoryCache.AsyncLoader.load(vh.photo, thumbPath, previewSize, previewSize,
+                            new BitmapMemoryCache.AsyncLoader.Callback() {
+                                @Override public void onLoaded(Bitmap bitmap) {
+                                    if (bitmap == null) {
+                                        if (roundVideo) {
+                                            vh.photo.setBackgroundResource(R.drawable.video_note_placeholder);
+                                            vh.photo.setScaleType(ImageView.ScaleType.CENTER);
+                                            vh.photo.setImageResource(android.R.drawable.ic_media_play);
+                                        }
+                                        return;
+                                    }
+                                    if (roundVideo) {
+                                        vh.photo.setBackgroundResource(0);
+                                        vh.photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                                        vh.photo.setImageDrawable(new CircularThumbnail(bitmap));
+                                    } else {
+                                        vh.photo.setBackgroundResource(0);
+                                    }
+                                }
+                            });
+                } else {
+                    vh.photo.setTag(null);
                     vh.photo.setBackgroundResource(R.drawable.video_note_placeholder);
                     vh.photo.setScaleType(ImageView.ScaleType.CENTER);
                     vh.photo.setImageResource(android.R.drawable.ic_media_play);
                 }
-                BitmapMemoryCache.AsyncLoader.load(vh.photo, thumbPath, previewSize, previewSize,
-                        new BitmapMemoryCache.AsyncLoader.Callback() {
-                            @Override public void onLoaded(Bitmap bitmap) {
-                                if (bitmap == null) {
-                                    if (roundVideo) {
-                                        vh.photo.setBackgroundResource(R.drawable.video_note_placeholder);
-                                        vh.photo.setScaleType(ImageView.ScaleType.CENTER);
-                                        vh.photo.setImageResource(android.R.drawable.ic_media_play);
-                                    }
-                                    return;
-                                }
-                                if (roundVideo) {
-                                    vh.photo.setBackgroundResource(0);
-                                    vh.photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                                    vh.photo.setImageDrawable(new CircularThumbnail(bitmap));
-                                } else {
-                                    vh.photo.setBackgroundResource(0);
-                                }
-                            }
-                        });
+                vh.photo.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (actionListener != null) actionListener.onMediaClicked(msg);
+                    }
+                });
             } else {
                 vh.photo.setTag(null);
-                vh.photo.setBackgroundResource(R.drawable.video_note_placeholder);
-                vh.photo.setScaleType(ImageView.ScaleType.CENTER);
-                vh.photo.setImageResource(android.R.drawable.ic_media_play);
+                vh.photo.setImageDrawable(null);
+                vh.photo.setBackgroundResource(0);
+                vh.photo.setVisibility(View.GONE);
+                vh.photo.setOnClickListener(null);
             }
-            vh.photo.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (actionListener != null) actionListener.onMediaClicked(msg);
-                }
-            });
-        } else {
-            vh.photo.setTag(null);
-            vh.photo.setImageDrawable(null);
-            vh.photo.setBackgroundResource(0);
-            vh.photo.setVisibility(View.GONE);
-            vh.photo.setOnClickListener(null);
         }
 
         // Media badge for Video / GIF / File / Loading Photo
         if (vh.mediaBadge != null) {
             String badge = null;
-            if (msg.isRichPost) {
-                badge = ctx.getString(R.string.rich_post_open);
-            } else if (msg.mediaType == MessageItem.MEDIA_VIDEO) {
-                String dur = MessageItem.formatDuration(msg.mediaDuration);
-                badge = dur.length() > 0 ? ("[PLAY VIDEO " + dur + "]") : "[PLAY VIDEO]";
-            } else if (msg.mediaType == MessageItem.MEDIA_AUDIO) {
-                badge = ctx.getString(R.string.play_song, msg.getAudioTitle());
-                if (msg.audioArtist != null && !msg.audioArtist.isEmpty()) badge += "\n" + msg.audioArtist;
-            } else if (msg.mediaType == MessageItem.MEDIA_VOICE) {
-                String duration = MessageItem.formatDuration(msg.mediaDuration);
-                badge = ctx.getString(R.string.record_voice) + (duration.isEmpty() ? "" : " · " + duration);
-            } else if (msg.mediaType == MessageItem.MEDIA_ANIMATION) {
-                badge = "[PLAY GIF]";
-            } else if (msg.mediaType == MessageItem.MEDIA_DOCUMENT) {
-                badge = "[OPEN FILE: " + (msg.mediaFileName != null ? msg.mediaFileName : "Document") + "]";
-            } else if (msg.mediaType == MessageItem.MEDIA_PHOTO && !hasThumb) {
-                badge = "[Loading Photo...]";
+            if (!isAlbum) {
+                if (msg.isRichPost) {
+                    badge = ctx.getString(R.string.rich_post_open);
+                } else if (msg.mediaType == MessageItem.MEDIA_VIDEO) {
+                    String dur = MessageItem.formatDuration(msg.mediaDuration);
+                    badge = dur.length() > 0 ? ("[PLAY VIDEO " + dur + "]") : "[PLAY VIDEO]";
+                } else if (msg.mediaType == MessageItem.MEDIA_AUDIO) {
+                    badge = ctx.getString(R.string.play_song, msg.getAudioTitle());
+                    if (msg.audioArtist != null && !msg.audioArtist.isEmpty()) badge += "\n" + msg.audioArtist;
+                } else if (msg.mediaType == MessageItem.MEDIA_VOICE) {
+                    String duration = MessageItem.formatDuration(msg.mediaDuration);
+                    badge = ctx.getString(R.string.record_voice) + (duration.isEmpty() ? "" : " · " + duration);
+                } else if (msg.mediaType == MessageItem.MEDIA_ANIMATION) {
+                    badge = "[PLAY GIF]";
+                } else if (msg.mediaType == MessageItem.MEDIA_DOCUMENT) {
+                    badge = "[OPEN FILE: " + (msg.mediaFileName != null ? msg.mediaFileName : "Document") + "]";
+                } else if (msg.mediaType == MessageItem.MEDIA_PHOTO && vh.photo.getVisibility() != View.VISIBLE) {
+                    badge = "[Loading Photo...]";
+                }
             }
 
             if (badge != null) {
@@ -519,24 +624,31 @@ public class MessageAdapter extends BaseAdapter {
         }
 
         // Message text with TDLib rich formatting
-        String displayBody = msg.text != null ? msg.text : "";
-        if (msg.poll != null) {
+        String displayBody = captionMsg.text != null ? captionMsg.text : "";
+        String displayEntities = captionMsg.entitiesJson;
+        if (msg.poll != null && !isAlbum) {
             if (vh.poll == null) {
                 vh.poll = new PollCard(ctx);
+                int available = Math.max(dp(ctx, 120), ctx.getResources().getDisplayMetrics().widthPixels - dp(ctx, 84));
+                int pollWidth = Math.min(available, dp(ctx, 330));
                 vh.bubble.addView(vh.poll, vh.bubble.indexOfChild(vh.time),
-                        new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                        new LinearLayout.LayoutParams(pollWidth, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
             vh.poll.setVisibility(View.VISIBLE);
             vh.poll.bind(msg, TdLibManager.getInstance().getLatestPoll(msg.poll), isPollPending(msg.id), actionListener);
             displayBody = "";
+            displayEntities = null;
         } else if (vh.poll != null && vh.poll.getVisibility() != View.GONE) {
             vh.poll.bind(msg, null, false, actionListener);
             vh.poll.setVisibility(View.GONE);
         }
-        if (msg.botKeyboard != null && !msg.botKeyboard.rows.isEmpty() && !msg.botKeyboard.isReplyKeyboard) {
+        boolean showInlineKeyboard = msg.botKeyboard != null && !msg.botKeyboard.rows.isEmpty()
+                && !msg.botKeyboard.isReplyKeyboard;
+        vh.bubble.setMinimumWidth(showInlineKeyboard ? dp(ctx, 180) : 0);
+        if (showInlineKeyboard) {
             if (vh.botKeyboard == null) {
                 vh.botKeyboard = new BotKeyboardCard(ctx);
-                vh.row.addView(vh.botKeyboard,
+                vh.bubbleColumn.addView(vh.botKeyboard,
                         new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
             vh.botKeyboard.setVisibility(View.VISIBLE);
@@ -546,18 +658,19 @@ public class MessageAdapter extends BaseAdapter {
             vh.botKeyboard.setVisibility(View.GONE);
         }
         if (sticker) displayBody = artworkSticker ? "" : (displayBody.isEmpty() ? ctx.getString(R.string.sticker_label) : displayBody);
-        boolean customEmojiChanged = vh.emojiRevision != emojiRevision && msg.entitiesJson != null && msg.entitiesJson.contains("CustomEmoji");
-        if (customEmojiChanged || !TextUtils.equals(displayBody, vh.body) || !TextUtils.equals(msg.entitiesJson, vh.entities)) {
+        boolean customEmojiChanged = vh.emojiRevision != emojiRevision && displayEntities != null && displayEntities.contains("CustomEmoji");
+        if (customEmojiChanged || !TextUtils.equals(displayBody, vh.body) || !TextUtils.equals(displayEntities, vh.entities)) {
             TextFormatHelper.releaseInlineEmoji(vh.text);
             vh.body = displayBody;
-            vh.entities = msg.entitiesJson;
+            vh.entities = displayEntities;
             vh.emojiRevision = emojiRevision;
             if (displayBody.length() > 0) {
                 vh.text.setVisibility(View.VISIBLE);
-                vh.text.setText(TextFormatHelper.applyEntities(ctx, displayBody, msg.entitiesJson, vh.text));
+                vh.text.setText(TextFormatHelper.applyEntities(ctx, displayBody, displayEntities, vh.text));
                 vh.text.setTextColor(ThemeManager.getPrimaryTextColor(ctx));
                 vh.text.setLinkTextColor(ThemeManager.getAccentColor(ctx));
-                vh.text.setMovementMethod(msg.entitiesJson != null && msg.entitiesJson.contains("Url") ? LinkMovementMethod.getInstance() : null);
+                vh.text.setMovementMethod(TextFormatHelper.needsLinkMovement(displayEntities)
+                        ? LinkMovementMethod.getInstance() : null);
             } else {
                 vh.text.setMovementMethod(null);
                 vh.text.setText("");
@@ -566,18 +679,18 @@ public class MessageAdapter extends BaseAdapter {
         }
 
         String time = "";
-        if (msg.date > 0) {
-            reusableDate.setTime(msg.date * 1000L);
+        if (latestDate > 0) {
+            reusableDate.setTime(latestDate * 1000L);
             time = timeFormat.format(reusableDate);
         }
-        if (msg.editDate > 0) time = ctx.getString(R.string.message_edited) + (time.isEmpty() ? "" : " · " + time);
-        if (msg.isSending || msg.sendFailed) {
+        if (latestEdit > 0) time = ctx.getString(R.string.message_edited) + (time.isEmpty() ? "" : " · " + time);
+        if (timeMsg.isSending || timeMsg.sendFailed) {
             if (time.length() > 0) time += " · ";
-            time += ctx.getString(msg.sendFailed ? R.string.message_send_failed : R.string.message_sending);
+            time += ctx.getString(timeMsg.sendFailed ? R.string.message_send_failed : R.string.message_sending);
         } else if (msg.isOutgoing && time.length() > 0) {
-            time += msg.isRead ? " \u2713\u2713" : " \u2713";
+            time += allRead ? " ✓✓" : " ✓";
         }
-        boolean showTime = !groupedWithNext || msg.editDate > 0 || msg.isSending || msg.sendFailed;
+        boolean showTime = !groupedWithNext || latestEdit > 0 || timeMsg.isSending || timeMsg.sendFailed;
         if (showTime) {
             vh.time.setText(time);
             vh.time.setVisibility(time.isEmpty() ? View.GONE : View.VISIBLE);
@@ -591,13 +704,132 @@ public class MessageAdapter extends BaseAdapter {
         return convertView;
     }
 
+    private void bindAlbum(LinearLayout container, List<MessageItem> items, final View rowView, Context ctx) {
+        container.removeAllViews();
+        int count = items.size();
+        int screen = ctx.getResources().getDisplayMetrics().widthPixels;
+        int albumWidth = Math.max(dp(ctx, 180), Math.min(screen - dp(ctx, 88), dp(ctx, 270)));
+        if (count == 2) {
+            LinearLayout row = albumRow(ctx);
+            int tileW = (albumWidth - dp(ctx, 2)) / 2;
+            for (int i = 0; i < 2; i++) {
+                row.addView(albumTile(ctx, items.get(i), rowView), tileParams(tileW, dp(ctx, 138), i > 0 ? dp(ctx, 2) : 0, 0));
+            }
+            container.addView(row);
+        } else if (count == 3) {
+            LinearLayout top = albumRow(ctx);
+            top.addView(albumTile(ctx, items.get(0), rowView), tileParams(albumWidth, dp(ctx, 132), 0, 0));
+            container.addView(top);
+            LinearLayout bottom = albumRow(ctx);
+            int tileW = (albumWidth - dp(ctx, 2)) / 2;
+            for (int i = 1; i < 3; i++) {
+                bottom.addView(albumTile(ctx, items.get(i), rowView), tileParams(tileW, dp(ctx, 86), i > 1 ? dp(ctx, 2) : 0, 0));
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(ctx, 2);
+            container.addView(bottom, lp);
+        } else {
+            int columns = count > 4 ? 3 : 2;
+            int rows = (count + columns - 1) / columns;
+            int tileW = (albumWidth - dp(ctx, 2) * (columns - 1)) / columns;
+            int tileH = count > 4 ? dp(ctx, 82) : dp(ctx, 116);
+            int index = 0;
+            for (int r = 0; r < rows; r++) {
+                LinearLayout gridRow = albumRow(ctx);
+                for (int c = 0; c < columns && index < count; c++, index++) {
+                    gridRow.addView(albumTile(ctx, items.get(index), rowView),
+                            tileParams(tileW, tileH, c > 0 ? dp(ctx, 2) : 0, 0));
+                }
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (r > 0) rowLp.topMargin = dp(ctx, 2);
+                container.addView(gridRow, rowLp);
+            }
+        }
+    }
+
+    private LinearLayout albumRow(Context ctx) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        return row;
+    }
+
+    private LinearLayout.LayoutParams tileParams(int width, int height, int leftMargin, int topMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, height);
+        lp.leftMargin = leftMargin;
+        lp.topMargin = topMargin;
+        return lp;
+    }
+
+    private View albumTile(Context ctx, final MessageItem item, final View rowView) {
+        FrameLayout tile = new FrameLayout(ctx);
+        tile.setBackgroundColor(ThemeManager.getSelectionColor(ctx));
+        ImageView image = new ImageView(ctx);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        tile.addView(image, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        boolean video = item.mediaType == MessageItem.MEDIA_VIDEO || item.mediaType == MessageItem.MEDIA_ANIMATION;
+        if (video) {
+            TextView play = new TextView(ctx);
+            play.setText("▶");
+            play.setTextColor(Color.WHITE);
+            play.setTextSize(22);
+            play.setGravity(Gravity.CENTER);
+            play.setBackgroundColor(0x55000000);
+            tile.addView(play, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        String thumbPath = item.mediaPhotoPath;
+        if (thumbPath == null && item.mediaFileId > 0) {
+            thumbPath = TdLibManager.getInstance().getCompletedFilePath(item.mediaFileId);
+            if (thumbPath != null) item.mediaPhotoPath = thumbPath;
+            else TdLibManager.getInstance().downloadFile(item.mediaFileId, 8);
+        }
+        if (thumbPath == null && item.fullMediaFileId > 0) {
+            thumbPath = TdLibManager.getInstance().getCompletedFilePath(item.fullMediaFileId);
+        }
+        if (thumbPath == null && item.fullMediaPath != null && new File(item.fullMediaPath).isFile()) {
+            thumbPath = item.fullMediaPath;
+        }
+        if (thumbPath == null && item.isViewOnce) {
+            thumbPath = TdLibManager.getInstance().getPreservedViewOncePath(item.chatId, item.id);
+        }
+        final ImageView imageView = image;
+        if (thumbPath != null && thumbPath.length() > 0) {
+            final boolean isVideo = video;
+            BitmapMemoryCache.AsyncLoader.load(imageView, thumbPath, 320, 320,
+                    new BitmapMemoryCache.AsyncLoader.Callback() {
+                        @Override public void onLoaded(Bitmap bitmap) {
+                            if (bitmap == null) {
+                                imageView.setImageResource(isVideo ? android.R.drawable.ic_media_play
+                                        : android.R.drawable.ic_menu_gallery);
+                            }
+                        }
+                    });
+        } else {
+            image.setImageResource(video ? android.R.drawable.ic_media_play : android.R.drawable.ic_menu_gallery);
+            image.setScaleType(ImageView.ScaleType.CENTER);
+        }
+        tile.setOnClickListener(v -> {
+            if (actionListener != null) actionListener.onMediaClicked(item);
+        });
+        tile.setOnLongClickListener(v -> {
+            rowView.showContextMenu();
+            return true;
+        });
+        return tile;
+    }
+
     private static int dp(Context context, int value) {
         return (int) (value * context.getResources().getDisplayMetrics().density + 0.5f);
     }
 
     private static final class ViewHolder {
         LinearLayout row;
+        LinearLayout bubbleColumn;
         LinearLayout bubble;
+        LinearLayout album;
         PollCard poll;
         BotKeyboardCard botKeyboard;
         int bubblePadding;

@@ -55,7 +55,8 @@ final class BotKeyboardCard extends LinearLayout {
                         || button.type == BotKeyboard.TYPE_UNKNOWN;
                 view.setTextColor(inactive ? muted : accent);
                 view.setGravity(Gravity.CENTER);
-                view.setSingleLine(true);
+                view.setSingleLine(false);
+                view.setMaxLines(2);
                 view.setEllipsize(TextUtils.TruncateAt.END);
                 view.setPadding(dp(6), dp(8), dp(6), dp(8));
                 view.setMinHeight(dp(38));

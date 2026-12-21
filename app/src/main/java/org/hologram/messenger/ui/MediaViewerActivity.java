@@ -28,8 +28,10 @@ import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -43,7 +45,11 @@ import org.hologram.messenger.util.MediaExport;
 import org.hologram.messenger.util.MediaFileProvider;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 public class MediaViewerActivity extends Activity implements UpdateListener {
 
@@ -60,6 +66,17 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
     public static final String EXTRA_MARK_VIEWED = "mark_viewed";
     public static final String EXTRA_CAN_SAVE = "can_save_media";
     private static final String EXTRA_ENTITIES = "caption_entities";
+    private static final String EXTRA_ALBUM_TOKEN = "album_token";
+    private static final String EXTRA_ALBUM_INDEX = "album_index";
+    private static final Map<String, List<MessageItem>> ALBUM_SESSIONS = new HashMap<>();
+
+    public static Intent forAlbum(Context context, List<MessageItem> album, int index) {
+        String token = UUID.randomUUID().toString();
+        ALBUM_SESSIONS.put(token, new ArrayList<>(album));
+        return new Intent(context, MediaViewerActivity.class)
+                .putExtra(EXTRA_ALBUM_TOKEN, token)
+                .putExtra(EXTRA_ALBUM_INDEX, index);
+    }
 
     public static Intent forMedia(Context context, MessageItem media) {
         boolean markViewed = !media.isOutgoing
@@ -83,6 +100,12 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
     private String fullPath;
     private int fullFileId;
     private String caption;
+    private String captionEntities;
+    private List<MessageItem> albumList;
+    private String albumToken;
+    private int albumIndex;
+    private LinearLayout albumNav;
+    private TextView albumIndexText;
     private String fileName;
     private String mimeType;
     private long chatId;
@@ -111,18 +134,30 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
         super.onCreate(savedInstanceState);
 
         Intent intent = getIntent();
-        mediaType = intent.getIntExtra(EXTRA_MEDIA_TYPE, MessageItem.MEDIA_PHOTO);
-        previewPath = intent.getStringExtra(EXTRA_PREVIEW_PATH);
-        previewFileId = intent.getIntExtra(EXTRA_PREVIEW_FILE_ID, 0);
-        fullPath = intent.getStringExtra(EXTRA_FULL_PATH);
-        fullFileId = intent.getIntExtra(EXTRA_FULL_FILE_ID, 0);
-        caption = intent.getStringExtra(EXTRA_CAPTION);
-        fileName = intent.getStringExtra(EXTRA_FILE_NAME);
-        mimeType = intent.getStringExtra(EXTRA_MIME_TYPE);
-        chatId = intent.getLongExtra(EXTRA_CHAT_ID, 0L);
-        messageId = intent.getLongExtra(EXTRA_MESSAGE_ID, 0L);
-        markViewed = intent.getBooleanExtra(EXTRA_MARK_VIEWED, false);
-        canSaveMedia = intent.getBooleanExtra(EXTRA_CAN_SAVE, true);
+        albumToken = intent.getStringExtra(EXTRA_ALBUM_TOKEN);
+        if (albumToken != null) {
+            albumList = ALBUM_SESSIONS.get(albumToken);
+            albumIndex = intent.getIntExtra(EXTRA_ALBUM_INDEX, 0);
+        }
+        if (albumList != null && !albumList.isEmpty()) {
+            if (albumIndex < 0) albumIndex = 0;
+            if (albumIndex >= albumList.size()) albumIndex = albumList.size() - 1;
+            bindMediaFields(albumList.get(albumIndex));
+        } else {
+            mediaType = intent.getIntExtra(EXTRA_MEDIA_TYPE, MessageItem.MEDIA_PHOTO);
+            previewPath = intent.getStringExtra(EXTRA_PREVIEW_PATH);
+            previewFileId = intent.getIntExtra(EXTRA_PREVIEW_FILE_ID, 0);
+            fullPath = intent.getStringExtra(EXTRA_FULL_PATH);
+            fullFileId = intent.getIntExtra(EXTRA_FULL_FILE_ID, 0);
+            caption = intent.getStringExtra(EXTRA_CAPTION);
+            captionEntities = intent.getStringExtra(EXTRA_ENTITIES);
+            fileName = intent.getStringExtra(EXTRA_FILE_NAME);
+            mimeType = intent.getStringExtra(EXTRA_MIME_TYPE);
+            chatId = intent.getLongExtra(EXTRA_CHAT_ID, 0L);
+            messageId = intent.getLongExtra(EXTRA_MESSAGE_ID, 0L);
+            markViewed = intent.getBooleanExtra(EXTRA_MARK_VIEWED, false);
+            canSaveMedia = intent.getBooleanExtra(EXTRA_CAN_SAVE, true);
+        }
         if (!canSaveMedia && !ThemeManager.isBypassProtected()) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
@@ -130,11 +165,8 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
         ActionBar ab = getActionBar();
         if (ab != null) {
             ab.setDisplayHomeAsUpEnabled(true);
-            if (mediaType == MessageItem.MEDIA_VIDEO_NOTE) ab.setTitle(R.string.title_video_note);
-            else ab.setTitle(mediaType == MessageItem.MEDIA_VIDEO ? "Video"
-                    : (mediaType == MessageItem.MEDIA_ANIMATION ? "GIF"
-                    : (mediaType == MessageItem.MEDIA_DOCUMENT ? (fileName != null ? fileName : "File") : "Photo")));
         }
+        updateViewerTitle();
 
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -194,20 +226,117 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
         tvCaption.setBackgroundColor(Color.parseColor("#AA000000"));
         tvCaption.setPadding(20, 14, 20, 14);
         tvCaption.setTextSize(14f);
-        if (caption != null && caption.trim().length() > 0) {
-            tvCaption.setText(org.hologram.messenger.util.TextFormatHelper.applyEntities(this, caption, intent.getStringExtra(EXTRA_ENTITIES)));
-            tvCaption.setLinkTextColor(ThemeManager.getAccentColor(this));
-            tvCaption.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
-            tvCaption.setVisibility(View.VISIBLE);
-        } else {
-            tvCaption.setVisibility(View.GONE);
-        }
+        updateCaptionView();
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.gravity = Gravity.BOTTOM;
         root.addView(tvCaption, clp);
 
+        albumNav = new LinearLayout(this);
+        albumNav.setOrientation(LinearLayout.HORIZONTAL);
+        albumNav.setGravity(Gravity.CENTER_VERTICAL);
+        albumNav.setBackgroundColor(Color.parseColor("#88000000"));
+        Button prev = new Button(this);
+        prev.setText("‹");
+        prev.setTextSize(22);
+        prev.setTextColor(Color.WHITE);
+        prev.setBackgroundColor(Color.TRANSPARENT);
+        prev.setOnClickListener(v -> showAlbumItem(albumIndex - 1));
+        albumNav.addView(prev, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        albumIndexText = new TextView(this);
+        albumIndexText.setTextColor(Color.WHITE);
+        albumIndexText.setPadding(24, 0, 24, 0);
+        albumIndexText.setTextSize(14);
+        albumNav.addView(albumIndexText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button next = new Button(this);
+        next.setText("›");
+        next.setTextSize(22);
+        next.setTextColor(Color.WHITE);
+        next.setBackgroundColor(Color.TRANSPARENT);
+        next.setOnClickListener(v -> showAlbumItem(albumIndex + 1));
+        albumNav.addView(next, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.gravity = Gravity.BOTTOM;
+        nlp.bottomMargin = HoloViews.dp(this, 64);
+        root.addView(albumNav, nlp);
+        updateAlbumNavigation();
+
         setContentView(root);
+    }
+
+    private void bindMediaFields(MessageItem media) {
+        mediaType = media.mediaType;
+        previewPath = media.mediaPhotoPath;
+        previewFileId = media.mediaFileId;
+        fullPath = media.fullMediaPath;
+        fullFileId = media.fullMediaFileId;
+        caption = media.text;
+        captionEntities = media.entitiesJson;
+        fileName = media.mediaFileName;
+        mimeType = media.mediaMimeType;
+        chatId = media.chatId;
+        messageId = media.id;
+        markViewed = !media.isOutgoing && (media.mediaType == MessageItem.MEDIA_VIDEO_NOTE || media.isViewOnce);
+        canSaveMedia = media.canSaveMedia || ThemeManager.isBypassProtected();
+    }
+
+    private void updateViewerTitle() {
+        ActionBar ab = getActionBar();
+        if (ab == null) return;
+        String title;
+        if (mediaType == MessageItem.MEDIA_VIDEO_NOTE) title = getString(R.string.title_video_note);
+        else if (mediaType == MessageItem.MEDIA_VIDEO) title = "Video";
+        else if (mediaType == MessageItem.MEDIA_ANIMATION) title = "GIF";
+        else if (mediaType == MessageItem.MEDIA_DOCUMENT) title = fileName != null ? fileName : "File";
+        else title = "Photo";
+        if (albumList != null && albumList.size() > 1) title += "  " + (albumIndex + 1) + "/" + albumList.size();
+        ab.setTitle(title);
+    }
+
+    private void updateCaptionView() {
+        if (tvCaption == null) return;
+        if (caption != null && caption.trim().length() > 0) {
+            tvCaption.setText(org.hologram.messenger.util.TextFormatHelper.applyEntities(this, caption, captionEntities));
+            tvCaption.setLinkTextColor(ThemeManager.getAccentColor(this));
+            tvCaption.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+            tvCaption.setVisibility(View.VISIBLE);
+        } else {
+            tvCaption.setText("");
+            tvCaption.setVisibility(View.GONE);
+        }
+    }
+
+    private void updateAlbumNavigation() {
+        if (albumNav == null) return;
+        boolean show = albumList != null && albumList.size() > 1;
+        albumNav.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show && albumIndexText != null) {
+            albumIndexText.setText((albumIndex + 1) + " / " + albumList.size());
+        }
+    }
+
+    private void showAlbumItem(int newIndex) {
+        if (albumList == null || newIndex < 0 || newIndex >= albumList.size() || newIndex == albumIndex) return;
+        releasePlayer();
+        playingVideoPath = null;
+        pendingVideoPath = null;
+        videoPrepared = false;
+        playbackPosition = 0;
+        imageView.setImageDrawable(null);
+        imageView.setVisibility(View.GONE);
+        videoContainer.setVisibility(View.GONE);
+        progressBar.setVisibility(View.GONE);
+        tvStatus.setVisibility(View.GONE);
+        albumIndex = newIndex;
+        bindMediaFields(albumList.get(albumIndex));
+        updateViewerTitle();
+        updateCaptionView();
+        updateAlbumNavigation();
+        resolveAndDisplayMedia();
+        invalidateOptionsMenu();
     }
 
     @Override
@@ -228,6 +357,12 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
         pendingVideoPath = null;
         videoPrepared = false;
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isFinishing() && albumToken != null) ALBUM_SESSIONS.remove(albumToken);
+        super.onDestroy();
     }
 
     private void releasePlayer() {

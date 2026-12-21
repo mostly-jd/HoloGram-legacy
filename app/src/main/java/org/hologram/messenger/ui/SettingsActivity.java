@@ -1,13 +1,8 @@
 package org.hologram.messenger.ui;
 
-import android.app.ActionBar;
-import android.app.Activity;
 import android.content.Intent;
-import android.os.Bundle;
-import android.view.MenuItem;
 import android.view.View;
 import android.widget.CompoundButton;
-import android.widget.EditText;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -16,108 +11,80 @@ import org.hologram.messenger.R;
 import org.hologram.messenger.service.MusicPlaybackService;
 import org.hologram.messenger.tdlib.TdLibManager;
 import org.hologram.messenger.util.BitmapMemoryCache;
-import org.hologram.messenger.util.AnimationSettings;
-import org.hologram.messenger.util.MemoryBudget;
+import org.hologram.messenger.util.PasscodeManager;
 
-/**
- * HoloGram account, AMOLED theme, and real-time Dalvik RAM diagnostics screen.
- */
-public class SettingsActivity extends Activity {
+/** Main settings hub with all Telegram-style sections and Holo theme controls. */
+public class SettingsActivity extends SettingsBaseActivity {
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        ThemeManager.applyTheme(this);
-        super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_settings);
+    protected String pageTitle() {
+        return getString(R.string.title_settings);
+    }
 
-        ActionBar ab = getActionBar();
-        if (ab != null) {
-            ab.setDisplayHomeAsUpEnabled(true);
+    @Override
+    protected void buildContent() {
+        addSection("ACCOUNT");
+        TextView accountInfo = addText(accountSummary());
+        accountInfo.setId(R.id.tv_account_info);
+        addButton(getString(R.string.title_my_profile), v ->
+                startActivity(UserProfileActivity.newIntent(this, UserProfileActivity.MY_PROFILE)));
+        if (PasscodeManager.isEnabled(this)) {
+            addSmallText("App passcode lock is enabled.");
         }
 
-        findViewById(R.id.root_settings).setBackgroundColor(ThemeManager.getContentBackgroundColor(this));
+        addSection("TELEGRAM SETTINGS");
+        addNavRow("Account", "Profile, phone number, username, bio, profile photo", v ->
+                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_ACCOUNT)));
+        addNavRow("Privacy & Security", "Last seen, profile photo, blocked users, passcode, sessions", v ->
+                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_PRIVACY)));
+        addNavRow("Notifications & Sounds", "Private chats, groups and channels", v ->
+                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_NOTIFICATIONS)));
+        addNavRow("Data & Storage", "Auto-download, storage usage, cache and memory limits", v ->
+                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_DATA)));
+        addNavRow("Chat Settings", "Message text size, Enter to send, gallery saving", v ->
+                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_CHAT)));
+        addNavRow("Devices", "Active sessions and connected devices", v ->
+                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_DEVICES)));
+        addNavRow("Stickers & Emoji", "Animation switches and sticker packs", v ->
+                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_STICKERS)));
+        addNavRow("Language", "Current: " + org.hologram.messenger.util.LocaleManager.displayName(this), v ->
+                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_LANGUAGE)));
+        addNavRow("Telegram Premium", premiumSummary(), v ->
+                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_PREMIUM)));
+        addNavRow("Advanced & About", "Diagnostics, storage optimization, version, log out", v ->
+                startActivity(SettingsSectionActivity.intent(this, SettingsSectionActivity.SECTION_ADVANCED)));
 
-        TextView tvAccount = (TextView) findViewById(R.id.tv_account_info);
-        String name = TdLibManager.getInstance().getMyFullName();
-        String phone = TdLibManager.getInstance().getMyPhone();
-        tvAccount.setText((name.length() > 0 ? name : "Telegram User") + "\n+" + phone);
-        findViewById(R.id.btn_my_profile).setOnClickListener(v ->
-                startActivity(UserProfileActivity.newIntent(this, UserProfileActivity.MY_PROFILE)));
+        addSection("APPEARANCE (THEMING)");
+        Switch switchDark = addSwitch("Holo Dark (#000000 AMOLED)", "Off = Holo White", ThemeManager.isHoloDark(),
+                (buttonView, isChecked) -> {
+                    ThemeManager.setHoloDark(SettingsActivity.this, isChecked);
+                    recreate();
+                });
+        Switch switchLate = addSwitch("Late Holo", "Android 4.4 KitKat style: white accents & colors",
+                ThemeManager.isLateHolo(), (buttonView, isChecked) -> {
+                    ThemeManager.setLateHolo(SettingsActivity.this, isChecked);
+                    recreate();
+                });
+        Switch switchGradient = addSwitch("Holo gradient background", "Theme-aware gradient behind lists",
+                ThemeManager.isHoloGradient(), (buttonView, isChecked) -> {
+                    ThemeManager.setHoloGradient(SettingsActivity.this, isChecked);
+                    recreate();
+                });
+        switchDark.setTag("theme_dark");
+        switchLate.setTag("theme_late");
+        switchGradient.setTag("theme_gradient");
 
-        TextView tvMem = (TextView) findViewById(R.id.tv_memory_stats);
-        showMemoryStats(tvMem);
-        EditText photoLimit = (EditText) findViewById(R.id.edit_photo_cache_limit);
-        EditText ramLimit = (EditText) findViewById(R.id.edit_ram_limit);
-        photoLimit.setText(MemoryBudget.photoMb());
-        ramLimit.setText(MemoryBudget.ramMb());
-        findViewById(R.id.btn_save_memory_limits).setOnClickListener(v -> {
-            String photo = readLimit(photoLimit);
-            String ram = readLimit(ramLimit);
-            if (photo == null || ram == null) return;
-            MemoryBudget.save(this, photo, ram);
-            BitmapMemoryCache.getInstance().applyLimits();
-            TdLibManager manager = TdLibManager.getInstance();
-            manager.applyMemoryBudget();
-            if (MemoryBudget.isOverRamTarget()) {
-                BitmapMemoryCache.getInstance().clear();
-                manager.trimMemoryCaches();
-            }
-            photoLimit.setText(photo);
-            ramLimit.setText(ram);
-            showMemoryStats(tvMem);
-            Toast.makeText(this, R.string.memory_limits_saved, Toast.LENGTH_SHORT).show();
-        });
+        addSection("PRIVACY & VIEW-ONCE");
+        addSwitch("Bypass protected content & keep view-once media",
+                "AyuGram-style local bypass for saving and forwarding protected media",
+                ThemeManager.isBypassProtected(), (buttonView, isChecked) -> {
+                    ThemeManager.setBypassProtected(SettingsActivity.this, isChecked);
+                    Toast.makeText(SettingsActivity.this, "Saved.", Toast.LENGTH_SHORT).show();
+                });
 
-        Switch switchDark = (Switch) findViewById(R.id.switch_holo_dark);
-        Switch switchLate = (Switch) findViewById(R.id.switch_late_holo);
-        Switch switchGradient = (Switch) findViewById(R.id.switch_holo_gradient);
-        Switch switchBypass = (Switch) findViewById(R.id.switch_bypass_protected);
-        bindAnimationSwitch(R.id.switch_animate_stickers, false);
-        bindAnimationSwitch(R.id.switch_animate_emoji, true);
-        switchDark.setChecked(ThemeManager.isHoloDark());
-        switchDark.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                ThemeManager.setHoloDark(SettingsActivity.this, isChecked);
-                recreate();
-            }
-        });
-        switchLate.setChecked(ThemeManager.isLateHolo());
-        switchLate.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                ThemeManager.setLateHolo(SettingsActivity.this, isChecked);
-                recreate();
-            }
-        });
-        switchGradient.setChecked(ThemeManager.isHoloGradient());
-        switchGradient.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                ThemeManager.setHoloGradient(SettingsActivity.this, isChecked);
-                recreate();
-            }
-        });
-        switchBypass.setChecked(ThemeManager.isBypassProtected());
-        switchBypass.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                ThemeManager.setBypassProtected(SettingsActivity.this, isChecked);
-            }
-        });
-
-        findViewById(R.id.btn_clear_cache).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                BitmapMemoryCache.getInstance().clear();
-                TdLibManager.getInstance().trimMemoryCaches();
-                TdLibManager.getInstance().optimizeStorage();
-                showMemoryStats(tvMem);
-                Toast.makeText(SettingsActivity.this, "Memory & Storage Optimized", Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        findViewById(R.id.btn_logout).setOnClickListener(new View.OnClickListener() {
+        addDivider();
+        addButton("WARP & Proxy Settings", v -> startActivity(new Intent(this, ProxySettingsActivity.class)));
+        addButton("Log Out", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 stopService(new Intent(SettingsActivity.this, MusicPlaybackService.class));
@@ -130,32 +97,17 @@ public class SettingsActivity extends Activity {
         });
     }
 
-    private void bindAnimationSwitch(int id, boolean emoji) {
-        Switch toggle = (Switch) findViewById(id);
-        toggle.setChecked(AnimationSettings.enabled(emoji));
-        toggle.setOnCheckedChangeListener((button, enabled) -> AnimationSettings.set(this, emoji, enabled));
+    private String accountSummary() {
+        TdLibManager manager = TdLibManager.getInstance();
+        String name = manager.getMyFullName();
+        String phone = manager.getMyPhone();
+        String premium = manager.isMyPremium() ? "  ·  ★ Premium" : "";
+        return (name.length() > 0 ? name : "Telegram User") + "\n+" + phone + premium;
     }
 
-    private void showMemoryStats(TextView view) {
-        view.setText(getString(R.string.java_heap_usage, MemoryBudget.usedJavaBytes() / MemoryBudget.MB,
-                Runtime.getRuntime().maxMemory() / MemoryBudget.MB));
-    }
-
-    private String readLimit(EditText field) {
-        try {
-            return MemoryBudget.normalize(field.getText().toString());
-        } catch (NumberFormatException e) {
-            field.setError(getString(R.string.memory_invalid_limit));
-            return null;
-        }
-    }
-
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == android.R.id.home) {
-            finish();
-            return true;
-        }
-        return super.onOptionsItemSelected(item);
+    private String premiumSummary() {
+        TdLibManager manager = TdLibManager.getInstance();
+        if (manager.isMyPremium()) return "Active subscription";
+        return "Not active · client-side feature pack available";
     }
 }
