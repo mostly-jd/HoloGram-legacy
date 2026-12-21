@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout android:id="@+id/root_chat" android:layout_height="match_parent" android:layout_width="match_parent" android:orientation="vertical" xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <ListView android:divider="@null" android:dividerHeight="0dp" android:id="@+id/lv_messages" android:layout_height="0dp" android:layout_weight="1" android:layout_width="match_parent" android:scrollingCache="false" android:stackFromBottom="true" android:transcriptMode="normal"/>
+
+    <ListView android:divider="@null" android:dividerHeight="0dp" android:id="@+id/lv_topics" android:layout_height="0dp" android:layout_weight="1" android:layout_width="match_parent" android:scrollingCache="false" android:visibility="gone"/>
+
+    <ListView android:divider="#22000000" android:dividerHeight="1dp" android:id="@+id/lv_inline_results" android:layout_height="180dp" android:layout_width="match_parent" android:background="#111111" android:visibility="gone"/>
+
+    <TextView android:background="?attr/holoSurface" android:id="@+id/tv_reply_banner" android:layout_height="wrap_content" android:layout_width="match_parent" android:padding="6dp" android:singleLine="true" android:textColor="?attr/holoAccent" android:textSize="12sp" android:visibility="gone"/>
+
+    <LinearLayout android:background="?attr/holoSurface" android:gravity="center_vertical" android:id="@+id/ll_format_bar" android:layout_height="34dp" android:layout_width="match_parent" android:orientation="horizontal" android:paddingLeft="6dp" android:paddingRight="6dp" android:visibility="gone">
+
+        <Button android:id="@+id/btn_fmt_bold" android:layout_height="match_parent" android:layout_weight="1" android:layout_width="0dp" android:minWidth="0dp" android:text="B" android:textColor="?attr/holoAccent" android:textSize="13sp" android:textStyle="bold" style="?android:attr/borderlessButtonStyle"/>
+
+        <Button android:id="@+id/btn_fmt_italic" android:layout_height="match_parent" android:layout_weight="1" android:layout_width="0dp" android:minWidth="0dp" android:text="I" android:textColor="?attr/holoAccent" android:textSize="13sp" android:textStyle="italic" style="?android:attr/borderlessButtonStyle"/>
+
+        <Button android:id="@+id/btn_fmt_strike" android:layout_height="match_parent" android:layout_weight="1" android:layout_width="0dp" android:minWidth="0dp" android:text="S" android:textColor="?attr/holoAccent" android:textSize="13sp" style="?android:attr/borderlessButtonStyle"/>
+
+        <Button android:id="@+id/btn_fmt_code" android:layout_height="match_parent" android:layout_weight="1" android:layout_width="0dp" android:minWidth="0dp" android:text="&lt;/&gt;" android:textColor="?attr/holoAccent" android:textSize="12sp" style="?android:attr/borderlessButtonStyle"/>
+
+        <Button android:id="@+id/btn_fmt_spoiler" android:layout_height="match_parent" android:layout_weight="1" android:layout_width="0dp" android:minWidth="0dp" android:text="||" android:textColor="?attr/holoAccent" android:textSize="12sp" style="?android:attr/borderlessButtonStyle"/>
+    </LinearLayout>
+
+    <View android:background="?attr/holoAccent" android:id="@+id/view_composer_divider" android:layout_height="1dp" android:layout_width="match_parent"/>
+
+    <LinearLayout android:gravity="center_vertical" android:id="@+id/ll_composer" android:layout_height="wrap_content" android:layout_width="match_parent" android:orientation="horizontal" android:padding="4dp">
+
+        <ImageButton android:background="?android:attr/selectableItemBackground" android:contentDescription="Attach" android:id="@+id/btn_attach" android:layout_height="38dp" android:layout_width="38dp" android:src="@android:drawable/ic_menu_gallery"/>
+
+        <Button android:id="@+id/btn_format" android:layout_height="38dp" android:layout_width="34dp" android:minWidth="0dp" android:padding="0dp" android:text="Aa" android:textColor="?attr/holoAccent" android:textSize="13sp" style="?android:attr/borderlessButtonStyle"/>
+
+        <EditText android:hint="Message" android:id="@+id/et_message" android:inputType="textCapSentences|textMultiLine" android:layout_height="wrap_content" android:layout_weight="1" android:layout_width="0dp" android:maxLines="4"/>
+
+        <ImageButton android:background="?android:attr/selectableItemBackground" android:contentDescription="Send" android:id="@+id/btn_send" android:layout_height="42dp" android:layout_width="42dp" android:src="@android:drawable/ic_menu_send"/>
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/ll_reply_keyboard" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:background="?attr/holoSurface" android:padding="4dp" android:visibility="gone"/>
+</LinearLayout>

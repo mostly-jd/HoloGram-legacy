@@ -1,0 +1,13 @@
+.gradle/
+app/.cxx/
+app/build/
+app/libs/
+build/
+dist/
+local.properties
+.hologram-toolchain/
+/*.apk
+/*.lnk
+.idea/
+*.iml
+.DS_Store

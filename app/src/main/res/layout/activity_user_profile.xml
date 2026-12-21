@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <LinearLayout android:id="@+id/profile_hero" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:paddingLeft="18dp" android:paddingRight="18dp"
+            android:paddingTop="24dp" android:paddingBottom="22dp">
+            <FrameLayout android:layout_width="76dp" android:layout_height="76dp">
+                <TextView android:id="@+id/profile_initials" android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:background="@drawable/avatar_circle" android:gravity="center" android:textColor="@android:color/white"
+                    android:textSize="28sp" android:importantForAccessibility="no" />
+                <ImageView android:id="@+id/iv_profile_photo" android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:contentDescription="@string/profile_photo" android:scaleType="centerCrop" />
+            </FrameLayout>
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:orientation="vertical" android:layout_marginLeft="16dp">
+                <TextView android:id="@+id/tv_profile_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="2" android:ellipsize="end" android:textSize="24sp" android:textColor="@android:color/white" />
+                <TextView android:id="@+id/profile_presence" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:paddingTop="4dp" android:textColor="#BDDCEA" android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
+        <View android:layout_width="match_parent" android:layout_height="2dp" android:background="?attr/holoAccent" />
+        <LinearLayout android:id="@+id/profile_actions" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:paddingLeft="8dp" android:paddingRight="8dp" android:paddingTop="4dp" android:visibility="gone">
+            <Button android:id="@+id/profile_message" style="@style/Widget.HoloGram.ProfileAction" android:text="@string/profile_message" />
+            <Button android:id="@+id/profile_mute" style="@style/Widget.HoloGram.ProfileAction" android:text="@string/profile_mute" />
+            <Button android:id="@+id/profile_share" style="@style/Widget.HoloGram.ProfileAction" android:text="@string/profile_share" />
+            <Button android:id="@+id/btn_edit_profile" style="@style/Widget.HoloGram.ProfileAction" android:text="@string/profile_edit" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/profile_info" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingLeft="18dp" android:paddingRight="18dp" android:visibility="gone">
+            <TextView style="@style/Widget.HoloGram.ProfileSection" android:text="@string/profile_info" />
+            <LinearLayout android:id="@+id/profile_bio_row" style="@style/Widget.HoloGram.ProfileField">
+                <TextView android:id="@+id/tv_profile_bio" style="@style/Widget.HoloGram.ProfileValue" />
+                <TextView style="@style/Widget.HoloGram.ProfileLabel" android:text="@string/profile_label_bio" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/profile_username_row" style="@style/Widget.HoloGram.ProfileField">
+                <TextView android:id="@+id/tv_profile_username" style="@style/Widget.HoloGram.ProfileValue" />
+                <TextView style="@style/Widget.HoloGram.ProfileLabel" android:text="@string/profile_label_username" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/profile_phone_row" style="@style/Widget.HoloGram.ProfileField">
+                <TextView android:id="@+id/tv_profile_phone" style="@style/Widget.HoloGram.ProfileValue" />
+                <TextView style="@style/Widget.HoloGram.ProfileLabel" android:text="@string/profile_label_phone" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/profile_highlights" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingLeft="18dp" android:paddingRight="18dp" android:visibility="gone">
+            <TextView style="@style/Widget.HoloGram.ProfileSection" android:text="@string/profile_highlights" />
+            <TextView android:id="@+id/btn_profile_channel" style="@style/Widget.HoloGram.ProfileLink" />
+            <TextView android:id="@+id/btn_profile_song" style="@style/Widget.HoloGram.ProfileLink" />
+            <TextView android:id="@+id/btn_profile_music" style="@style/Widget.HoloGram.ProfileLink" android:text="@string/profile_music" />
+        </LinearLayout>
+
+        <TextView android:id="@+id/tv_profile_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:padding="12dp" android:gravity="center" android:textAppearance="?android:attr/textAppearanceSmall" />
+        <Button android:id="@+id/btn_retry_profile" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal" android:text="@string/profile_retry" android:visibility="gone" />
+        <LinearLayout android:id="@+id/profile_shared" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingLeft="18dp" android:paddingRight="18dp" android:paddingBottom="14dp" android:visibility="gone">
+            <TextView style="@style/Widget.HoloGram.ProfileSection" android:text="@string/profile_shared" />
+            <LinearLayout android:id="@+id/profile_tabs" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:baselineAligned="false" />
+            <LinearLayout android:id="@+id/profile_shared_items" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="amoled_black">#000000</color>
+    <color name="amoled_surface">#0C0C0C</color>
+    <color name="holo_blue_light">#33B5E5</color>
+    <color name="holo_blue_dark">#0099CC</color>
+    <color name="holo_blue_ink">#00739F</color>
+    <color name="holo_light_bg">#F5F5F5</color>
+    <color name="holo_surface_light">#FFFFFF</color>
+    <color name="holo_divider_dark">#1F1F1F</color>
+    <color name="holo_divider_light">#DADADA</color>
+    <color name="text_primary_dark">#F0F0F0</color>
+    <color name="text_secondary_dark">#9E9E9E</color>
+    <color name="text_primary_light">#111111</color>
+    <color name="text_secondary_light">#666666</color>
+
+    <color name="holo_bg_dark">#000000</color>
+    <color name="holo_surface_dark">#1A1A1A</color>
+    <color name="holo_text_dark">#F0F0F0</color>
+    <color name="holo_text_secondary_dark">#9E9E9E</color>
+    <color name="holo_blue_bright">#33B5E5</color>
+    <color name="holo_white">#FFFFFF</color>
+
+    <color name="bubble_in_dark_fill">#101010</color>
+    <color name="bubble_in_dark_stroke">#262626</color>
+    <color name="bubble_out_dark_fill">#00232E</color>
+    <color name="bubble_in_light_fill">#FFFFFF</color>
+    <color name="bubble_in_light_stroke">#CCCCCC</color>
+    <color name="bubble_out_light_fill">#DDF4FC</color>
+
+    <!-- Android 4.4 KitKat "late Holo" palette -->
+    <color name="kitkat_dark_bg">#000000</color>
+    <color name="kitkat_light_bg">#FAFAFA</color>
+    <color name="kitkat_surface_dark">#121212</color>
+    <color name="kitkat_surface_light">#FFFFFF</color>
+    <color name="kitkat_divider_dark">#2A2A2A</color>
+    <color name="kitkat_divider_light">#E0E0E0</color>
+    <color name="kitkat_white">#FFFFFF</color>
+    <color name="kitkat_blue">#33B5E5</color>
+    <color name="kitkat_green">#99CC00</color>
+    <color name="kitkat_orange">#FFBB33</color>
+    <color name="kitkat_red">#FF4444</color>
+    <color name="kitkat_purple">#AA66CC</color>
+    <color name="kitkat_blue_dark">#0099CC</color>
+    <color name="kitkat_actionbar">#1A1A1A</color>
+    <color name="kitkat_bubble_in_dark">#1A1A1A</color>
+    <color name="kitkat_bubble_in_stroke_dark">#3A3A3A</color>
+    <color name="kitkat_bubble_out_dark">#202020</color>
+    <color name="kitkat_bubble_in_light">#FFFFFF</color>
+    <color name="kitkat_bubble_in_stroke_light">#DDDDDD</color>
+    <color name="kitkat_bubble_out_light">#EEF7FB</color>
+</resources>

@@ -1,0 +1,179 @@
+name: Build HoloGram (ARMv7, ARM64)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      native_only:
+        description: Prepare TDLib libraries for a local build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NDK_VERSION: '21.4.7075529'
+  CMAKE_VERSION: '3.18.1'
+
+jobs:
+  native:
+    name: Native libraries (${{ matrix.abi }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [armeabi-v7a, arm64-v8a]
+    env:
+      HOLO_ABI: ${{ matrix.abi }}
+      HOLO_NATIVE_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Cache pinned TDLib
+        uses: actions/cache@v4
+        with:
+          path: app/libs/${{ matrix.abi }}
+          key: ${{ runner.os }}-tdlib-${{ matrix.abi }}-${{ hashFiles('scripts/build-tdlib.sh', 'scripts/android-abis.sh') }}
+
+      - name: Install native toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gperf ninja-build libssl-dev zlib1g-dev
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is not configured}}"
+          yes | sdkmanager --sdk_root="$sdk" --licenses > /dev/null 2>&1 || true
+          sdkmanager --sdk_root="$sdk" "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION"
+          echo "ANDROID_NDK_ROOT=$sdk/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "$sdk/cmake/$CMAKE_VERSION/bin" >> "$GITHUB_PATH"
+
+      - name: Build TDLib and app JNI for this ABI
+        env:
+          NATIVE_ONLY: ${{ inputs.native_only }}
+        run: |
+          bash scripts/build-tdlib.sh "$HOLO_ABI"
+          source scripts/android-abis.sh
+          holo_android_abi "$HOLO_ABI"
+          llvm="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          destination="$RUNNER_TEMP/hologram-native/lib/$HOLO_ABI"
+          mkdir -p "$destination"
+          cp "app/libs/$HOLO_ABI/libtdjson.so" "$destination/"
+
+          if [[ "${NATIVE_ONLY:-false}" == true ]]; then
+            cp "app/libs/$HOLO_ABI/tdlib.revision" "$destination/"
+          else
+            work="$RUNNER_TEMP/hologram-jni"
+            cmake -S app/src/main/cpp -B "$work" -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$HOLO_ABI" -DANDROID_PLATFORM="android-$ABI_API" -DANDROID_STL=c++_static \
+              -DCMAKE_BUILD_TYPE=Release "${ABI_CMAKE[@]}"
+            cmake --build "$work" --target tdjni warp_jni --parallel "$HOLO_NATIVE_JOBS"
+            "$llvm/llvm-strip" --strip-unneeded "$work/libtdjni.so" "$work/libwarp_jni.so"
+            cp "$work/libtdjni.so" "$work/libwarp_jni.so" "$destination/"
+          fi
+
+          if [[ "$HOLO_ABI" != armeabi-v7a ]]; then
+            for library in "$destination"/*.so; do
+              if ! "$llvm/llvm-readelf" -lW "$library" | awk '$1 == "LOAD" { seen = 1; if ($NF != "0x4000") bad = 1 } END { exit (!seen || bad) }'; then
+                echo "::error::Expected 16 KiB ELF load alignment: $library"
+                exit 1
+              fi
+            done
+          fi
+
+      - name: Upload native build inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: hologram-native-${{ matrix.abi }}
+          path: ${{ runner.temp }}/hologram-native/
+          if-no-files-found: error
+          retention-days: 3
+
+  assemble:
+    name: Assemble HoloGram
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Download native libraries for both ABIs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: hologram-native-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/hologram-native
+
+      - name: Upload TDLib for local builds
+        if: inputs.native_only == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: HoloGram-TDLib
+          path: ${{ runner.temp }}/hologram-native/lib/
+          if-no-files-found: error
+
+      - uses: actions/checkout@v4
+        if: inputs.native_only != true
+      - uses: actions/setup-java@v4
+        if: inputs.native_only != true
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Install Android platform and packaging tools
+        if: inputs.native_only != true
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is not configured}}"
+          compile_sdk=$(awk '$1 == "compileSdkVersion" {print $2}' app/build.gradle)
+          build_tools=$(awk -F '"' '/^[[:space:]]*buildToolsVersion / {print $2}' app/build.gradle)
+          yes | sdkmanager --sdk_root="$sdk" --licenses > /dev/null 2>&1 || true
+          sdkmanager --sdk_root="$sdk" "platforms;android-$compile_sdk" "build-tools;$build_tools"
+
+      - name: Compile, sign, and verify the universal APK
+        if: inputs.native_only != true
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: bash scripts/package-apk.sh "$RUNNER_TEMP/hologram-native/lib" app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload HoloGram APK
+        if: inputs.native_only != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: HoloGram-universal
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish the main release
+    needs: assemble
+    if: inputs.native_only != true && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: HoloGram-universal
+          path: ${{ runner.temp }}/hologram-release
+      - name: Update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(awk -F '"' '/^[[:space:]]*versionName / {print $2}' app/build.gradle)
+          APK="$RUNNER_TEMP/hologram-release/app-release.apk"
+          SHA256=$(sha256sum "$APK" | awk '{print $1}')
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title 'HoloGram (latest build)' --target "$GITHUB_SHA"
+          gh release upload latest "$APK#HoloGram-${VERSION}-universal.apk" --clobber
+          gh release edit latest --notes "$(printf 'Automated build from `main` (%s). SHA-256: `%s`.' "$GITHUB_SHA" "$SHA256")"

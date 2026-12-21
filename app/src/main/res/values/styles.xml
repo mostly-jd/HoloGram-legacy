@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pure AMOLED Holo Dark Theme (Android 4.1 ICS/JB Authentic) -->
+    <style name="Theme.HoloGram.Dark" parent="@android:style/Theme.Holo">
+        <item name="android:windowBackground">@color/amoled_black</item>
+        <item name="android:colorBackground">@color/amoled_black</item>
+        <item name="android:listViewStyle">@style/Widget.HoloGram.ListView.Dark</item>
+        <item name="holoAccent">@color/holo_blue_light</item>
+        <item name="holoBackground">@color/amoled_black</item>
+        <item name="holoSurface">@color/amoled_surface</item>
+        <item name="holoDivider">@color/holo_divider_dark</item>
+        <item name="holoTextPrimary">@color/text_primary_dark</item>
+        <item name="holoTextSecondary">@color/text_secondary_dark</item>
+    </style>
+
+    <!-- Authentic Android 4.1 Holo Light Theme -->
+    <style name="Theme.HoloGram.Light" parent="@android:style/Theme.Holo.Light.DarkActionBar">
+        <item name="android:windowBackground">@color/holo_light_bg</item>
+        <item name="android:colorBackground">@color/holo_light_bg</item>
+        <item name="holoAccent">@color/holo_blue_ink</item>
+        <item name="holoBackground">@color/holo_light_bg</item>
+        <item name="holoSurface">@color/holo_surface_light</item>
+        <item name="holoDivider">@color/holo_divider_light</item>
+        <item name="holoTextPrimary">@color/text_primary_light</item>
+        <item name="holoTextSecondary">@color/text_secondary_light</item>
+    </style>
+
+    <!-- Android 4.4 KitKat "late Holo" dark style: white accents and the KitKat multi-color palette -->
+    <style name="Theme.HoloGram.KitKat" parent="@android:style/Theme.Holo">
+        <item name="android:windowBackground">@color/kitkat_dark_bg</item>
+        <item name="android:colorBackground">@color/kitkat_dark_bg</item>
+        <item name="android:listViewStyle">@style/Widget.HoloGram.ListView.Dark</item>
+        <item name="android:actionBarStyle">@style/Widget.HoloGram.KitKat.ActionBar</item>
+        <item name="android:actionBarDivider">@color/kitkat_divider_dark</item>
+        <item name="holoAccent">@color/kitkat_white</item>
+        <item name="holoBackground">@color/kitkat_dark_bg</item>
+        <item name="holoSurface">@color/kitkat_surface_dark</item>
+        <item name="holoDivider">@color/kitkat_divider_dark</item>
+        <item name="holoTextPrimary">@color/text_primary_dark</item>
+        <item name="holoTextSecondary">@color/text_secondary_dark</item>
+    </style>
+
+    <!-- KitKat late Holo light variant -->
+    <style name="Theme.HoloGram.KitKat.Light" parent="@android:style/Theme.Holo.Light.DarkActionBar">
+        <item name="android:windowBackground">@color/kitkat_light_bg</item>
+        <item name="android:colorBackground">@color/kitkat_light_bg</item>
+        <item name="android:actionBarStyle">@style/Widget.HoloGram.KitKat.ActionBar</item>
+        <item name="android:actionBarDivider">@color/kitkat_divider_light</item>
+        <item name="holoAccent">@color/holo_blue_ink</item>
+        <item name="holoBackground">@color/kitkat_light_bg</item>
+        <item name="holoSurface">@color/kitkat_surface_light</item>
+        <item name="holoDivider">@color/kitkat_divider_light</item>
+        <item name="holoTextPrimary">@color/text_primary_light</item>
+        <item name="holoTextSecondary">@color/text_secondary_light</item>
+    </style>
+
+    <style name="Widget.HoloGram.KitKat.ActionBar" parent="@android:style/Widget.Holo.ActionBar">
+        <item name="android:background">@color/kitkat_actionbar</item>
+        <item name="android:divider">@color/kitkat_divider_dark</item>
+        <item name="android:titleTextStyle">@style/Widget.HoloGram.KitKat.ActionBar.Title</item>
+    </style>
+
+    <style name="Widget.HoloGram.KitKat.ActionBar.Title" parent="@android:style/TextAppearance.Holo.Widget.ActionBar.Title">
+        <item name="android:textColor">@color/kitkat_white</item>
+    </style>
+
+    <style name="Widget.HoloGram.ListView.Dark" parent="@android:style/Widget.Holo.ListView">
+        <item name="android:background">@color/amoled_black</item>
+        <item name="android:cacheColorHint">@color/amoled_black</item>
+        <item name="android:divider">#1A1A1A</item>
+        <item name="android:dividerHeight">1dp</item>
+    </style>
+
+    <style name="Widget.HoloGram.ProfileAction" parent="@android:style/Widget.Holo.Button.Borderless">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minHeight">62dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:padding">6dp</item>
+        <item name="android:drawablePadding">4dp</item>
+    </style>
+    <style name="Widget.HoloGram.ProfileSection" parent="@android:style/Widget.Holo.TextView">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingTop">16dp</item>
+        <item name="android:paddingBottom">5dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">?attr/holoAccent</item>
+    </style>
+    <style name="Widget.HoloGram.ProfileField" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingTop">7dp</item>
+        <item name="android:paddingBottom">7dp</item>
+    </style>
+    <style name="Widget.HoloGram.ProfileValue" parent="@android:style/Widget.Holo.TextView">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">?attr/holoTextPrimary</item>
+        <item name="android:textIsSelectable">true</item>
+    </style>
+    <style name="Widget.HoloGram.ProfileLabel" parent="Widget.HoloGram.ProfileValue">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textIsSelectable">false</item>
+        <item name="android:textColor">?attr/holoTextSecondary</item>
+        <item name="android:textAppearance">?android:attr/textAppearanceSmall</item>
+    </style>
+    <style name="Widget.HoloGram.ProfileLink" parent="@android:style/Widget.Holo.TextView">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+    <style name="Widget.HoloGram.PlayerButton" parent="">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:textSize">22sp</item>
+    </style>
+</resources>

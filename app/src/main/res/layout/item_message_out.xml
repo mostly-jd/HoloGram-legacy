@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout android:gravity="right" android:layout_height="wrap_content" android:layout_width="match_parent" android:orientation="vertical" android:paddingBottom="3dp" android:paddingLeft="48dp" android:paddingRight="8dp" android:paddingTop="3dp" xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <LinearLayout android:background="@drawable/bubble_out_dark" android:id="@+id/layout_bubble" android:layout_height="wrap_content" android:layout_width="wrap_content" android:orientation="vertical" android:padding="8dp">
+
+        <TextView android:id="@+id/tv_sender" android:layout_height="wrap_content" android:layout_width="wrap_content" android:textColor="?attr/holoAccent" android:textSize="12sp" android:textStyle="bold" android:visibility="gone" />
+
+        <LinearLayout android:background="#1A33B5E5" android:id="@+id/layout_reply_quote" android:layout_height="wrap_content" android:layout_marginBottom="4dp" android:layout_width="wrap_content" android:orientation="horizontal" android:paddingBottom="3dp" android:paddingLeft="6dp" android:paddingRight="8dp" android:paddingTop="3dp" android:visibility="gone">
+
+            <View android:background="?attr/holoAccent" android:layout_height="match_parent" android:layout_marginRight="6dp" android:layout_width="3dp"/>
+
+            <LinearLayout android:layout_height="wrap_content" android:layout_width="wrap_content" android:orientation="vertical">
+
+                <TextView android:ellipsize="end" android:id="@+id/tv_reply_sender" android:layout_height="wrap_content" android:layout_width="wrap_content" android:maxWidth="200dp" android:singleLine="true" android:textColor="?attr/holoAccent" android:textSize="11sp" android:textStyle="bold"/>
+
+                <TextView android:ellipsize="end" android:id="@+id/tv_reply_text" android:layout_height="wrap_content" android:layout_width="wrap_content" android:maxWidth="200dp" android:singleLine="true" android:textColor="#AAAAAA" android:textSize="11sp"/>
+            </LinearLayout>
+        </LinearLayout>
+
+        <ImageView android:id="@+id/iv_photo" android:layout_height="160dp" android:layout_marginBottom="4dp" android:layout_width="220dp" android:scaleType="centerCrop" android:visibility="gone"/>
+
+        <TextView android:background="#2233B5E5" android:id="@+id/tv_media_badge" android:layout_height="wrap_content" android:layout_marginBottom="4dp" android:layout_width="wrap_content" android:paddingBottom="3dp" android:paddingLeft="6dp" android:paddingRight="6dp" android:paddingTop="3dp" android:textColor="?attr/holoAccent" android:textSize="12sp" android:textStyle="bold" android:visibility="gone"/>
+
+        <TextView android:id="@+id/tv_message_text" android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="Outgoing message" android:textSize="15sp"/>
+
+        <TextView android:id="@+id/tv_message_time" android:layout_gravity="right" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:layout_width="wrap_content" android:text="12:00" android:textColor="?attr/holoAccent" android:textSize="10sp"/>
+    </LinearLayout>
+</LinearLayout>
