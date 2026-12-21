@@ -144,6 +144,16 @@ abstract class SettingsBaseActivity extends Activity {
         return row;
     }
 
+    protected void updateNavRowSummary(LinearLayout row, String summary) {
+        if (row == null || row.getChildCount() == 0) return;
+        View first = row.getChildAt(0);
+        if (!(first instanceof LinearLayout)) return;
+        LinearLayout texts = (LinearLayout) first;
+        if (texts.getChildCount() > 1 && texts.getChildAt(1) instanceof TextView) {
+            ((TextView) texts.getChildAt(1)).setText(summary);
+        }
+    }
+
     protected Switch addSwitch(String title, String summary, boolean checked,
                                CompoundButton.OnCheckedChangeListener listener) {
         LinearLayout row = new LinearLayout(this);

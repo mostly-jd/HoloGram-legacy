@@ -1,6 +1,7 @@
 package org.hologram.messenger.adapter;
 
 import android.content.Context;
+import android.util.AttributeSet;
 import android.view.View;
 import android.widget.LinearLayout;
 
@@ -13,6 +14,16 @@ public final class BubbleColumn extends LinearLayout {
 
     public BubbleColumn(Context context) {
         super(context);
+        setOrientation(VERTICAL);
+    }
+
+    public BubbleColumn(Context context, AttributeSet attrs) {
+        super(context, attrs);
+        setOrientation(VERTICAL);
+    }
+
+    public BubbleColumn(Context context, AttributeSet attrs, int defStyle) {
+        super(context, attrs, defStyle);
         setOrientation(VERTICAL);
     }
 

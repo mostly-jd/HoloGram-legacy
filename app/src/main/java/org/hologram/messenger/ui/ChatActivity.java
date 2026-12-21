@@ -96,6 +96,8 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
     private static final int CTX_POLL_CLOSE = 11;
     private static final int CTX_TOPIC_REPLY = 12;
     private static final int CTX_BURN = 13;
+    private static final int CTX_COMMENTS = 14;
+    private static final int CTX_TRANSCRIBE = 15;
     private static final Pattern INLINE_PATTERN = Pattern.compile("(?:^|\\s)@([A-Za-z0-9_]{3,})(?:\\s+([\\s\\S]*))?$");
 
     private long chatId;
@@ -341,6 +343,7 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         textParams.leftMargin = dp(10);
         header.addView(texts, textParams);
+        header.setOnClickListener(v -> openChatProfile());
         ab.setCustomView(header, new ActionBar.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         ab.setDisplayShowCustomEnabled(true);
@@ -735,7 +738,7 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         if (topic == null) return;
         showingTopics = false;
         activeTopicId = topic.id;
-        topicHistoryCursor = -1L;
+        topicHistoryCursor = 0L;
         topicHistoryEnded = false;
         adapter.setMessages(null);
         lvTopics.setVisibility(View.GONE);
@@ -1005,9 +1008,10 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
             showCreateTopicDialog();
             return true;
         } else if (id == R.id.action_chat_profile) {
-            ChatItem chat = TdLibManager.getInstance().getChat(chatId);
-            long peerUserId = chat != null ? chat.peerUserId : 0L;
-            if (peerUserId > 0L) startActivity(UserProfileActivity.newIntent(this, peerUserId));
+            openChatProfile();
+            return true;
+        } else if (id == R.id.action_chat_search) {
+            startActivity(ChatSearchActivity.intent(this, chatId, currentChatTitle()));
             return true;
         } else if (id == R.id.action_music_player) {
             startActivity(new Intent(this, MusicPlayerActivity.class));
@@ -1033,6 +1037,68 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
             return true;
         }
         return super.onOptionsItemSelected(item);
+    }
+
+    private String currentChatTitle() {
+        ChatItem chat = TdLibManager.getInstance().getChat(chatId);
+        if (chat != null && chat.title != null && !chat.title.isEmpty()) return chat.title;
+        return chatTitle == null ? "Chat" : chatTitle;
+    }
+
+    private void openChatProfile() {
+        ChatItem chat = TdLibManager.getInstance().getChat(chatId);
+        if (chat == null) return;
+        if (chat.isChannel || chat.supergroupId != 0L) {
+            startActivity(ChannelProfileActivity.intent(this, chatId));
+        } else if (chat.peerUserId > 0L) {
+            startActivity(UserProfileActivity.newIntent(this, chat.peerUserId));
+        }
+    }
+
+    private void transcribeVoiceMessage(final MessageItem msg) {
+        if (msg == null || msg.id <= 0L) return;
+        TdLibManager manager = TdLibManager.getInstance();
+        if (!manager.isMyPremium()) {
+            Toast.makeText(this, "Voice message transcription requires Telegram Premium.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (msg.transcriptPending) {
+            Toast.makeText(this, "Transcription is already in progress…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        manager.requestMessageProperties(msg.chatId, msg.id, (tag, props) -> {
+            if (!resumed || isFinishing()) return;
+            if (props != null && "messageProperties".equals(props.optString("@type"))
+                    && !props.optBoolean("can_recognize_speech", false)) {
+                Toast.makeText(this, "Telegram cannot transcribe this message.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            msg.transcriptPending = true;
+            msg.transcriptError = null;
+            adapter.notifyDataSetChanged();
+            String request = manager.recognizeSpeech(msg.chatId, msg.id, (t, result) -> {
+                if (isFinishing()) return;
+                if (result != null && "ok".equals(result.optString("@type"))) {
+                    Toast.makeText(this, "Transcribing voice message…", Toast.LENGTH_SHORT).show();
+                } else {
+                    msg.transcriptPending = false;
+                    msg.transcriptError = result == null ? "Telegram did not answer."
+                            : result.optString("message", "Transcription failed.");
+                    adapter.notifyDataSetChanged();
+                    Toast.makeText(this, msg.transcriptError, Toast.LENGTH_SHORT).show();
+                }
+            });
+            if (request == null) {
+                msg.transcriptPending = false;
+                Toast.makeText(this, "Could not start transcription.", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    @Override
+    public void onCommentsClicked(MessageItem msg) {
+        if (msg == null || msg.id <= 0L) return;
+        startActivity(CommentsActivity.intent(this, chatId, msg.id, msg.getPreviewSummary()));
     }
 
     private void refreshSendControls() {
@@ -1160,6 +1226,13 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
             if (msg.isRichPost) menu.add(0, CTX_OPEN_MEDIA, 2, R.string.rich_post_open);
             else menu.add(0, CTX_OPEN_MEDIA, 2, "Open Media Fullscreen");
         }
+        if (msg != null && msg.id > 0L && msg.commentCount > 0) {
+            menu.add(0, CTX_COMMENTS, 2, "Comments (" + msg.commentCount + ")");
+        }
+        if (msg != null && msg.id > 0L && (msg.mediaType == MessageItem.MEDIA_VOICE
+                || msg.mediaType == MessageItem.MEDIA_VIDEO_NOTE)) {
+            menu.add(0, CTX_TRANSCRIBE, 2, "Transcribe voice message");
+        }
         if (msg != null && msg.senderUserId > 0L) {
             menu.add(0, CTX_VIEW_SENDER_PROFILE, 3, R.string.action_view_sender_profile);
         }
@@ -1191,7 +1264,7 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         int itemId = item.getItemId();
         if (itemId == CTX_TOPIC_REPLY && msg.forumTopicId > 0) {
             activeTopicId = msg.forumTopicId;
-            topicHistoryCursor = -1L;
+            topicHistoryCursor = 0L;
             topicHistoryEnded = false;
             showingTopics = false;
             lvTopics.setVisibility(View.GONE);
@@ -1241,6 +1314,12 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
             return true;
         } else if (itemId == CTX_OPEN_MEDIA) {
             onMediaClicked(msg);
+            return true;
+        } else if (itemId == CTX_COMMENTS) {
+            onCommentsClicked(msg);
+            return true;
+        } else if (itemId == CTX_TRANSCRIBE) {
+            transcribeVoiceMessage(msg);
             return true;
         } else if (itemId == CTX_VIEW_SENDER_PROFILE && msg.senderUserId > 0L) {
             startActivity(UserProfileActivity.newIntent(this, msg.senderUserId));

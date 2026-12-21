@@ -14,6 +14,7 @@ public class MessageItem {
     public long id;
     public long chatId;
     public long mediaAlbumId;
+    public int commentCount;
     public long senderId;
     public long senderUserId;
     public String senderName;
@@ -37,6 +38,9 @@ public class MessageItem {
     public String audioArtist;
     public String mediaMimeType;
     public int mediaDuration;
+    public String transcript;
+    public boolean transcriptPending;
+    public String transcriptError;
     public int stickerWidth;
     public int stickerHeight;
     public StickerAsset sticker;

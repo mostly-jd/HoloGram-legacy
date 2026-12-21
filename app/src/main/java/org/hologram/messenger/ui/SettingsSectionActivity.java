@@ -27,6 +27,7 @@ import org.hologram.messenger.util.BitmapMemoryCache;
 import org.hologram.messenger.util.LocaleManager;
 import org.hologram.messenger.util.MemoryBudget;
 import org.hologram.messenger.util.PasscodeManager;
+import org.hologram.messenger.util.PrivacyRules;
 import org.hologram.messenger.util.SettingsStore;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -113,18 +114,18 @@ public class SettingsSectionActivity extends SettingsBaseActivity {
     // -------------------------------------------------------- Privacy & Security
     private void buildPrivacy() {
         addSection("PRIVACY");
-        addSmallText("These rules are stored on Telegram servers and apply to your account on every device.");
-        addPrivacySwitch("Last seen & online", "userPrivacySettingShowStatus");
-        addPrivacySwitch("Profile photo", "userPrivacySettingShowProfilePhoto");
-        addPrivacySwitch("Phone number", "userPrivacySettingShowPhoneNumber");
-        addPrivacySwitch("Find by phone number", "userPrivacySettingAllowFindingByPhoneNumber");
-        addPrivacySwitch("Bio", "userPrivacySettingShowBio");
-        addPrivacySwitch("Profile music", "userPrivacySettingShowProfileAudio");
-        addPrivacySwitch("Link in forwarded messages", "userPrivacySettingShowLinkInForwardedMessages");
-        addPrivacySwitch("Voice & video notes", "userPrivacySettingAllowPrivateVoiceAndVideoNoteMessages");
-        addPrivacySwitch("Calls", "userPrivacySettingAllowCalls");
-        addPrivacySwitch("Chat invites", "userPrivacySettingAllowChatInvites");
-        addPrivacySwitch("Peer-to-peer calls", "userPrivacySettingAllowPeerToPeerCalls");
+        addSmallText("Tap any setting to choose who can see/contact you and add excluded or allowed people and chats.");
+        addPrivacyRow("Last seen & online", "userPrivacySettingShowStatus");
+        addPrivacyRow("Profile photo", "userPrivacySettingShowProfilePhoto");
+        addPrivacyRow("Phone number", "userPrivacySettingShowPhoneNumber");
+        addPrivacyRow("Find by phone number", "userPrivacySettingAllowFindingByPhoneNumber");
+        addPrivacyRow("Bio", "userPrivacySettingShowBio");
+        addPrivacyRow("Profile music", "userPrivacySettingShowProfileAudio");
+        addPrivacyRow("Link in forwarded messages", "userPrivacySettingShowLinkInForwardedMessages");
+        addPrivacyRow("Voice & video notes", "userPrivacySettingAllowPrivateVoiceAndVideoNoteMessages");
+        addPrivacyRow("Calls", "userPrivacySettingAllowCalls");
+        addPrivacyRow("Chat invites", "userPrivacySettingAllowChatInvites");
+        addPrivacyRow("Peer-to-peer calls", "userPrivacySettingAllowPeerToPeerCalls");
 
         addSection("BLOCKED USERS");
         addButton("Blocked users", v -> showBlockedUsers());
@@ -159,6 +160,33 @@ public class SettingsSectionActivity extends SettingsBaseActivity {
         addSwitch("Bypass protected content & keep view-once media",
                 "Local client-side bypass for saving/forwarding protected media",
                 ThemeManager.isBypassProtected(), (button, checked) -> ThemeManager.setBypassProtected(this, checked));
+    }
+
+    private void addPrivacyRow(final String title, final String settingType) {
+        final LinearLayout row = addNavRow(title, "Loading…", v ->
+                startActivityForResult(PrivacySettingActivity.intent(this, settingType, title), 72));
+        try {
+            JSONObject request = new JSONObject().put("@type", "getUserPrivacySettingRules")
+                    .put("setting", new JSONObject().put("@type", settingType));
+            TdLibManager.getInstance().requestAction(request, (tag, result) -> {
+                if (isFinishing()) return;
+                if (result == null || !"userPrivacySettingRules".equals(result.optString("@type"))) {
+                    updateNavRowSummary(row, "Tap to configure audience & exceptions");
+                    return;
+                }
+                PrivacyRules rules = PrivacyRules.fromJson(result);
+                rules.resolveNames();
+                updateNavRowSummary(row, rules.describe());
+            });
+        } catch (Exception e) {
+            updateNavRowSummary(row, "Tap to configure audience & exceptions");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 72 && resultCode == RESULT_OK) recreate();
     }
 
     private void addPrivacySwitch(final String title, final String settingType) {

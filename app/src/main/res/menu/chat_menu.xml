@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
+        android:id="@+id/action_chat_search"
+        android:icon="@android:drawable/ic_menu_search"
+        android:showAsAction="never"
+        android:title="Search in chat" />
+    <item
         android:id="@+id/action_sticker_picker"
         android:showAsAction="never"
         android:title="@string/sticker_picker" />

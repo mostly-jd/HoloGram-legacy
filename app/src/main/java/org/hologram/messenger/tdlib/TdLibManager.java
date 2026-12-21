@@ -1198,6 +1198,104 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         }
     }
 
+    public String requestMessageThread(long chatId, long messageId, ActionReply reply) {
+        if (chatId == 0L || messageId <= 0L) return null;
+        try {
+            return requestAction(new JSONObject().put("@type", "getMessageThread")
+                    .put("chat_id", chatId).put("message_id", messageId), reply);
+        } catch (JSONException e) { return null; }
+    }
+
+    /** Fetch comments/thread history; for a channel call with channel chat id and post message id. */
+    public String requestMessageThreadHistory(long chatId, long messageId, long fromMessageId, int offset, int limit,
+                                              MediaPageReply reply) {
+        if (chatId == 0L || messageId <= 0L) return null;
+        try {
+            JSONObject request = new JSONObject().put("@type", "getMessageThreadHistory")
+                    .put("chat_id", chatId).put("message_id", messageId)
+                    .put("from_message_id", fromMessageId).put("offset", offset).put("limit", limit);
+            final List<MessageItem> parsed = new ArrayList<>();
+            return requestAction(request, (tag, result) -> {
+                boolean ok = result != null && "messages".equals(result.optString("@type"));
+                reply.onResult(tag, ok ? parsed : null, ok ? result.optLong("total_count", 0L) : 0L, ok ? null : result);
+            }, (tag, result) -> {
+                if (result != null && "messages".equals(result.optString("@type"))) {
+                    parsed.addAll(parseMessageList(result));
+                }
+            });
+        } catch (JSONException e) { return null; }
+    }
+
+    /** Send a comment into a discussion-group message thread (messageTopicThread). */
+    public String sendThreadMessage(long chatId, long threadId, TextFormatHelper.FormattedPayload text,
+                                    ActionReply reply) {
+        return sendThreadMessage(chatId, threadId, 0L, text, reply);
+    }
+
+    public String sendThreadMessage(long chatId, long threadId, long replyToMessageId,
+                                    TextFormatHelper.FormattedPayload text, ActionReply reply) {
+        if (chatId == 0L || threadId <= 0L || text == null || text.text.trim().isEmpty()) return null;
+        try {
+            JSONObject request = new JSONObject().put("@type", "sendMessage").put("chat_id", chatId)
+                    .put("topic_id", new JSONObject().put("@type", "messageTopicThread")
+                            .put("message_thread_id", threadId))
+                    .put("input_message_content", new JSONObject().put("@type", "inputMessageText")
+                            .put("text", formattedText(text)));
+            if (replyToMessageId > 0L) {
+                request.put("reply_to", new JSONObject().put("@type", "inputMessageReplyToMessage")
+                        .put("message_id", replyToMessageId));
+            }
+            return requestAction(request, reply, (tag, result) -> {
+                if (result != null && "message".equals(result.optString("@type"))) {
+                    notifySentMessage(parseMessage(result), 0L);
+                }
+            });
+        } catch (JSONException e) { return null; }
+    }
+
+    /** Recent messages of a chat/channel (used by the channel profile overview). */
+    public String requestChatHistory(long chatId, long fromMessageId, int offset, int limit, MediaPageReply reply) {
+        if (chatId == 0L) return null;
+        try {
+            JSONObject request = new JSONObject().put("@type", "getChatHistory").put("chat_id", chatId)
+                    .put("from_message_id", fromMessageId).put("offset", offset).put("limit", limit)
+                    .put("only_local", false);
+            final List<MessageItem> parsed = new ArrayList<>();
+            return requestAction(request, (tag, result) -> {
+                boolean ok = result != null && "messages".equals(result.optString("@type"));
+                reply.onResult(tag, ok ? parsed : null, 0L, ok ? null : result);
+            }, (tag, result) -> {
+                if (result != null && "messages".equals(result.optString("@type"))) {
+                    parsed.addAll(parseMessageList(result));
+                }
+            });
+        } catch (JSONException e) { return null; }
+    }
+
+    /** Search text inside one chat or channel. Results are returned newest-first. */
+    public String searchChatMessages(long chatId, String query, long fromMessageId, int offset, int limit,
+                                     MediaPageReply reply) {
+        if (chatId == 0L || query == null || query.trim().isEmpty()) return null;
+        try {
+            JSONObject request = new JSONObject().put("@type", "searchChatMessages").put("chat_id", chatId)
+                    .put("topic_id", JSONObject.NULL).put("sender_id", JSONObject.NULL)
+                    .put("query", query.trim()).put("from_message_id", fromMessageId)
+                    .put("offset", offset).put("limit", limit)
+                    .put("filter", new JSONObject().put("@type", "searchMessagesFilterEmpty"));
+            final List<MessageItem> parsed = new ArrayList<>();
+            final long[] next = {0L};
+            return requestAction(request, (tag, result) -> {
+                boolean ok = result != null && "foundChatMessages".equals(result.optString("@type"));
+                reply.onResult(tag, ok ? parsed : null, ok ? next[0] : 0L, ok ? null : result);
+            }, (tag, result) -> {
+                if (result != null && "foundChatMessages".equals(result.optString("@type"))) {
+                    parsed.addAll(parseMessageList(result));
+                    next[0] = result.optLong("next_from_message_id", 0L);
+                }
+            });
+        } catch (JSONException e) { return null; }
+    }
+
     public String requestInlineQuery(long botUserId, long chatId, String query, String offset, ActionReply reply) {
         if (botUserId <= 0L || chatId == 0L || query == null) return null;
         try {
@@ -2133,6 +2231,7 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                         updated.senderUserId = cached.senderUserId;
                         updated.senderName = cached.senderName;
                         updated.mediaAlbumId = cached.mediaAlbumId;
+                        updated.commentCount = cached.commentCount;
                         updated.isSending = cached.isSending;
                         updated.sendFailed = cached.sendFailed;
                         updated.canRetrySend = cached.canRetrySend;
@@ -2147,6 +2246,17 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                     // The visible history window may outlive an entry in the memory cache.
                     fetchEditedMessage(cid, mid);
                 }
+            }
+        } else if ("updateMessageInteractionInfo".equals(type)) {
+            long cid = obj.optLong("chat_id");
+            long mid = obj.optLong("message_id");
+            JSONObject interaction = obj.optJSONObject("interaction_info");
+            JSONObject replyInfo = interaction == null ? null : interaction.optJSONObject("reply_info");
+            int count = replyInfo == null ? 0 : Math.max(0, replyInfo.optInt("reply_count", 0));
+            MessageItem cached = messageCache.get(cid + "_" + mid);
+            if (cached != null) {
+                cached.commentCount = count;
+                if (cid == activeChatId) notifyMessageEdited(cached);
             }
         } else if ("updateMessageEdited".equals(type)) {
             long cid = obj.optLong("chat_id");
@@ -2983,6 +3093,9 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         long chatId = msgObj.optLong("chat_id");
         MessageItem m = new MessageItem(id, chatId);
         m.mediaAlbumId = msgObj.optLong("media_album_id", 0L);
+        JSONObject interactionInfo = msgObj.optJSONObject("interaction_info");
+        JSONObject replyInfo = interactionInfo == null ? null : interactionInfo.optJSONObject("reply_info");
+        if (replyInfo != null) m.commentCount = Math.max(0, replyInfo.optInt("reply_count", 0));
         m.date = msgObj.optLong("date", 0);
         m.editDate = msgObj.optLong("edit_date", 0);
         m.isOutgoing = msgObj.optBoolean("is_outgoing", false);
@@ -3111,6 +3224,7 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                 JSONObject note = content.optJSONObject("video_note");
                 if (note != null) {
                     m.mediaDuration = note.optInt("duration", 0);
+                    parseSpeechResult(note.optJSONObject("speech_recognition_result"), m);
                     JSONObject thumb = note.optJSONObject("thumbnail");
                     if (thumb != null && allowSecret) {
                         m.mediaPhotoPath = resolveFileObj(thumb.optJSONObject("file"), m, true);
@@ -3207,6 +3321,7 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                 JSONObject voice = content.optJSONObject("voice_note");
                 if (voice != null) {
                     m.mediaDuration = voice.optInt("duration", 0);
+                    parseSpeechResult(voice.optJSONObject("speech_recognition_result"), m);
                     m.mediaMimeType = voice.optString("mime_type", "audio/ogg");
                     m.mediaFileName = "voice-" + id + ("audio/ogg".equals(m.mediaMimeType) ? ".ogg" : "");
                     m.fullMediaPath = resolveFileObj(voice.optJSONObject("voice"), m, false);
@@ -3242,6 +3357,33 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         JSONObject cover = audio.optJSONObject("album_cover_thumbnail");
         if (cover != null) message.mediaPhotoPath = resolveFileObj(cover.optJSONObject("file"), message, true);
         message.fullMediaPath = resolveFileObj(audio.optJSONObject("audio"), message, false);
+    }
+
+    private static void parseSpeechResult(JSONObject result, MessageItem message) {
+        if (result == null) return;
+        String type = result.optString("@type", "");
+        if ("speechRecognitionResultText".equals(type)) {
+            message.transcript = result.optString("text", "");
+            message.transcriptPending = false;
+            message.transcriptError = null;
+        } else if ("speechRecognitionResultPending".equals(type)) {
+            message.transcriptPending = true;
+            message.transcript = result.optString("partial_text", "");
+        } else if ("speechRecognitionResultError".equals(type)) {
+            message.transcriptPending = false;
+            JSONObject error = result.optJSONObject("error");
+            message.transcriptError = error == null ? "Transcription failed."
+                    : error.optString("message", "Transcription failed.");
+        }
+    }
+
+    /** Starts Telegram speech recognition for a voice/video note (Premium feature). */
+    public String recognizeSpeech(long chatId, long messageId, ActionReply reply) {
+        if (chatId == 0L || messageId <= 0L) return null;
+        try {
+            return requestAction(new JSONObject().put("@type", "recognizeSpeech")
+                    .put("chat_id", chatId).put("message_id", messageId), reply);
+        } catch (JSONException e) { return null; }
     }
 
     private static void extractFormattedText(JSONObject textObj, MessageItem out) {

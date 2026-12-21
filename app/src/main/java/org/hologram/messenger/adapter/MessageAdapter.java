@@ -21,6 +21,7 @@ import android.widget.TextView;
 
 import org.hologram.messenger.R;
 import org.hologram.messenger.model.BotKeyboard;
+import org.hologram.messenger.model.ChatItem;
 import org.hologram.messenger.model.MessageItem;
 import org.hologram.messenger.model.Poll;
 import org.hologram.messenger.tdlib.TdLibManager;
@@ -48,6 +49,7 @@ public class MessageAdapter extends BaseAdapter {
         void onReplyQuoteClicked(long replyToMessageId);
         void onPollOption(long messageId, int option);
         void onBotButton(MessageItem msg, BotKeyboard.Button button);
+        void onCommentsClicked(MessageItem msg);
     }
 
     private static final int TYPE_IN = 0;
@@ -358,12 +360,14 @@ public class MessageAdapter extends BaseAdapter {
             vh.photoWidth = vh.photo.getLayoutParams().width;
             vh.photoHeight = vh.photo.getLayoutParams().height;
             vh.mediaBadge = (TextView) convertView.findViewById(R.id.tv_media_badge);
+            vh.transcript = (TextView) convertView.findViewById(R.id.tv_transcript);
             vh.album = (LinearLayout) convertView.findViewById(R.id.layout_album);
             vh.text = (TextView) convertView.findViewById(R.id.tv_message_text);
             vh.bodyTextSize = vh.text.getTextSize();
             vh.bodyGravity = vh.text.getGravity();
             vh.time = (TextView) convertView.findViewById(R.id.tv_message_time);
             vh.timeColors = vh.time.getTextColors();
+            vh.comments = (TextView) convertView.findViewById(R.id.tv_comments);
             final View row = convertView;
             vh.photo.setOnLongClickListener(v -> row.showContextMenu());
             if (vh.mediaBadge != null) vh.mediaBadge.setOnLongClickListener(v -> row.showContextMenu());
@@ -623,6 +627,30 @@ public class MessageAdapter extends BaseAdapter {
             }
         }
 
+        // Voice/video note transcription (Premium)
+        if (vh.transcript != null) {
+            String transcriptText = null;
+            if (msg.transcriptPending && (msg.transcript == null || msg.transcript.isEmpty())) {
+                transcriptText = "Transcribing voice message…";
+            } else if (msg.transcript != null && !msg.transcript.isEmpty()) {
+                transcriptText = (msg.transcriptPending ? "Transcribing: " : "Transcription: ") + msg.transcript;
+            } else if (msg.transcriptError != null && !msg.transcriptError.isEmpty()) {
+                transcriptText = "Transcription failed: " + msg.transcriptError;
+            }
+            if (transcriptText != null) {
+                vh.transcript.setVisibility(View.VISIBLE);
+                vh.transcript.setText(transcriptText);
+                vh.transcript.setTextColor(msg.transcriptError != null && (msg.transcript == null || msg.transcript.isEmpty())
+                        ? 0xffff7043 : ThemeManager.getPrimaryTextColor(ctx));
+                vh.transcript.setBackgroundColor(ThemeManager.getSelectionColor(ctx));
+                vh.transcript.setTypeface(null, msg.transcriptPending ? android.graphics.Typeface.ITALIC
+                        : android.graphics.Typeface.NORMAL);
+            } else {
+                vh.transcript.setVisibility(View.GONE);
+                vh.transcript.setText("");
+            }
+        }
+
         // Message text with TDLib rich formatting
         String displayBody = captionMsg.text != null ? captionMsg.text : "";
         String displayEntities = captionMsg.entitiesJson;
@@ -699,6 +727,32 @@ public class MessageAdapter extends BaseAdapter {
             else vh.time.setTextColor(ThemeManager.getSecondaryTextColor(ctx));
         } else {
             vh.time.setVisibility(View.GONE);
+        }
+
+        if (vh.comments != null) {
+            final MessageItem commentTarget = msg;
+            final View itemRow = convertView;
+            ChatItem chat = TdLibManager.getInstance().getChat(msg.chatId);
+            boolean showComments = chat != null && chat.isChannel && msg.id > 0L && !isAlbum
+                    && !msg.isSending && !msg.sendFailed;
+            if (showComments) {
+                String label = msg.commentCount > 0
+                        ? "Comments (" + msg.commentCount + ") ›" : "Add a comment ›";
+                vh.comments.setText(label);
+                vh.comments.setTextColor(ThemeManager.getAccentColor(ctx));
+                vh.comments.setVisibility(View.VISIBLE);
+                vh.comments.setOnClickListener(v -> {
+                    if (actionListener != null) actionListener.onCommentsClicked(commentTarget);
+                });
+                vh.comments.setOnLongClickListener(v -> {
+                    itemRow.showContextMenu();
+                    return true;
+                });
+            } else {
+                vh.comments.setVisibility(View.GONE);
+                vh.comments.setOnClickListener(null);
+                vh.comments.setOnLongClickListener(null);
+            }
         }
 
         return convertView;
@@ -843,6 +897,7 @@ public class MessageAdapter extends BaseAdapter {
         int photoWidth;
         int photoHeight;
         TextView mediaBadge;
+        TextView transcript;
         TextView text;
         String body, entities;
         int emojiRevision;
@@ -850,5 +905,6 @@ public class MessageAdapter extends BaseAdapter {
         int bodyGravity;
         TextView time;
         ColorStateList timeColors;
+        TextView comments;
     }
 }

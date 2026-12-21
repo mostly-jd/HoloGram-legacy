@@ -81,6 +81,12 @@
         <activity android:name=".ui.ImagePickerActivity" android:exported="false" />
         <activity android:name=".ui.LockActivity" android:exported="false" />
         <activity android:name=".ui.SettingsSectionActivity" android:exported="false" />
+        <activity android:name=".ui.PrivacySettingActivity" android:exported="false" />
+        <activity android:name=".ui.PrivacyExceptionPickerActivity" android:exported="false" />
+        <activity android:name=".ui.CommentsActivity" android:exported="false" />
+        <activity android:name=".ui.ChannelProfileActivity" android:exported="false" />
+        <activity android:name=".ui.ChannelManagementActivity" android:exported="false" />
+        <activity android:name=".ui.ChatSearchActivity" android:exported="false" />
         <activity android:name=".ui.GlobalSearchActivity" android:exported="false" />
         <activity android:name=".ui.RichPostActivity" android:exported="false" android:label="@string/rich_post_title" />
 
