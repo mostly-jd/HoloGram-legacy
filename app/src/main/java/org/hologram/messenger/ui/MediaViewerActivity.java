@@ -11,7 +11,7 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PointF;
-import android.graphics.SurfaceTexture;
+import android.graphics.Region;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
@@ -24,7 +24,8 @@ import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.Surface;
-import android.view.TextureView;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -120,11 +121,11 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
     private FrameLayout root;
     private ZoomableImageView imageView;
     private FrameLayout videoContainer;
-    private TextureView videoTexture;
+    private SurfaceView videoView;
+    private SurfaceHolder videoHolder;
     private VideoNoteMask videoNoteMask;
     private MediaPlayer mediaPlayer;
-    private Surface videoSurface;
-    private ProgressBar progressBar;
+    private Surface videoSurface;    private ProgressBar progressBar;
     private TextView tvStatus;
     private TextView tvCaption;
 
@@ -180,8 +181,8 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
         root.addView(videoContainer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
 
-        videoTexture = new TextureView(this);
-        videoContainer.addView(videoTexture, new FrameLayout.LayoutParams(
+        videoView = new SurfaceView(this);
+        videoContainer.addView(videoView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (mediaType == MessageItem.MEDIA_VIDEO_NOTE) {
             videoNoteMask = new VideoNoteMask(this);
@@ -189,18 +190,17 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
             videoContainer.addView(videoNoteMask, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        videoTexture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
-            @Override public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
-                if (pendingVideoPath != null && !videoPrepared) startPlayer(pendingVideoPath, surface);
+        videoHolder = videoView.getHolder();
+        videoHolder.addCallback(new SurfaceHolder.Callback() {
+            @Override public void surfaceCreated(SurfaceHolder holder) {
+                if (pendingVideoPath != null && !videoPrepared) startPlayer(pendingVideoPath, holder.getSurface());
             }
-            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {}
-            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
+            @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+            @Override public void surfaceDestroyed(SurfaceHolder holder) {
                 releasePlayer();
-                return true;
             }
-            @Override public void onSurfaceTextureUpdated(SurfaceTexture surface) {}
         });
-        videoTexture.setOnClickListener(v -> toggleVideoPlayback());
+        videoView.setOnClickListener(v -> toggleVideoPlayback());
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setIndeterminate(true);
@@ -374,13 +374,8 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
             try { player.reset(); } catch (RuntimeException ignored) {}
             try { player.release(); } catch (RuntimeException ignored) {}
         }
-        Surface surface = videoSurface;
         videoSurface = null;
-        if (surface != null) {
-            try { surface.release(); } catch (RuntimeException ignored) {}
-        }
     }
-
     private void resolveAndDisplayMedia() {
         if ((fullPath == null || !isReadableFile(fullPath)) && fullFileId > 0) {
             fullPath = TdLibManager.getInstance().getCompletedFilePath(fullFileId);
@@ -479,20 +474,20 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
         imageView.setVisibility(View.GONE);
         videoContainer.setVisibility(View.VISIBLE);
         if (videoNoteMask != null) videoNoteMask.setVisibility(View.VISIBLE);
-        if (videoTexture.isAvailable() && videoTexture.getSurfaceTexture() != null) {
-            startPlayer(path, videoTexture.getSurfaceTexture());
+        if (videoHolder != null && videoHolder.getSurface() != null && videoHolder.getSurface().isValid()) {
+            startPlayer(path, videoHolder.getSurface());
         }
     }
 
-    private void startPlayer(final String path, SurfaceTexture texture) {
+    private void startPlayer(final String path, Surface surface) {
         releasePlayer();
         try {
             final MediaPlayer player = new MediaPlayer();
             mediaPlayer = player;
             player.setAudioStreamType(AudioManager.STREAM_MUSIC);
             player.setDataSource(path);
-            if (texture != null) {
-                videoSurface = new Surface(texture);
+            if (surface != null && surface.isValid()) {
+                videoSurface = surface;
                 player.setSurface(videoSurface);
             }
             player.setOnPreparedListener(mp -> {
@@ -691,18 +686,24 @@ public class MediaViewerActivity extends Activity implements UpdateListener {
             super(context);
             paint.setColor(Color.BLACK);
             mask.setFillType(Path.FillType.EVEN_ODD);
+            setLayerType(LAYER_TYPE_SOFTWARE, null);
             setClickable(false);
             setFocusable(false);
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float radius = Math.min(getWidth(), getHeight()) / 2f;
+            int w = getWidth();
+            int h = getHeight();
+            float radius = Math.min(w, h) / 2f;
             if (radius <= 0) return;
             mask.rewind();
-            mask.addRect(0, 0, getWidth(), getHeight(), Path.Direction.CW);
-            mask.addCircle(getWidth() / 2f, getHeight() / 2f, radius, Path.Direction.CW);
-            canvas.drawPath(mask, paint);
+            mask.addCircle(w / 2f, h / 2f, radius, Path.Direction.CW);
+            canvas.save();
+            canvas.clipRect(0, 0, w, h);
+            canvas.clipPath(mask, Region.Op.DIFFERENCE);
+            canvas.drawColor(Color.BLACK);
+            canvas.restore();
         }
     }
 

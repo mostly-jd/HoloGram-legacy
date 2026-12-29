@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
 import android.util.LongSparseArray;
@@ -24,6 +25,7 @@ import org.hologram.messenger.model.BotKeyboard;
 import org.hologram.messenger.model.ChatItem;
 import org.hologram.messenger.model.MessageItem;
 import org.hologram.messenger.model.Poll;
+import org.hologram.messenger.model.Reaction;
 import org.hologram.messenger.tdlib.TdLibManager;
 import org.hologram.messenger.ui.ThemeManager;
 import org.hologram.messenger.util.BitmapMemoryCache;
@@ -50,6 +52,8 @@ public class MessageAdapter extends BaseAdapter {
         void onPollOption(long messageId, int option);
         void onBotButton(MessageItem msg, BotKeyboard.Button button);
         void onCommentsClicked(MessageItem msg);
+        void onReactionClicked(MessageItem msg, Reaction reaction);
+        void onAddReactionClicked(MessageItem msg);
     }
 
     private static final int TYPE_IN = 0;
@@ -353,9 +357,13 @@ public class MessageAdapter extends BaseAdapter {
             vh.bubble = (LinearLayout) convertView.findViewById(R.id.layout_bubble);
             vh.bubblePadding = vh.bubble.getPaddingLeft();
             vh.replyQuote = convertView.findViewById(R.id.layout_reply_quote);
+            vh.replyAccent = convertView.findViewById(R.id.view_reply_accent);
             vh.replySender = (TextView) convertView.findViewById(R.id.tv_reply_sender);
             vh.replyText = (TextView) convertView.findViewById(R.id.tv_reply_text);
             vh.sender = (TextView) convertView.findViewById(R.id.tv_sender);
+            vh.senderAvatarBox = convertView.findViewById(R.id.layout_sender_avatar);
+            vh.senderAvatar = (ImageView) convertView.findViewById(R.id.iv_sender_avatar);
+            vh.senderAvatarInitial = (TextView) convertView.findViewById(R.id.tv_sender_avatar_initial);
             vh.photo = (ImageView) convertView.findViewById(R.id.iv_photo);
             vh.photoWidth = vh.photo.getLayoutParams().width;
             vh.photoHeight = vh.photo.getLayoutParams().height;
@@ -368,6 +376,7 @@ public class MessageAdapter extends BaseAdapter {
             vh.time = (TextView) convertView.findViewById(R.id.tv_message_time);
             vh.timeColors = vh.time.getTextColors();
             vh.comments = (TextView) convertView.findViewById(R.id.tv_comments);
+            vh.reactions = (LinearLayout) convertView.findViewById(R.id.layout_reactions);
             final View row = convertView;
             vh.photo.setOnLongClickListener(v -> row.showContextMenu());
             if (vh.mediaBadge != null) vh.mediaBadge.setOnLongClickListener(v -> row.showContextMenu());
@@ -419,6 +428,53 @@ public class MessageAdapter extends BaseAdapter {
         }
         vh.text.setTextSize(TypedValue.COMPLEX_UNIT_PX,
                 sticker ? dp(ctx, 44) : vh.bodyTextSize * SettingsStore.textScale());
+        if (vh.senderAvatarBox != null) {
+            boolean showAvatar = type != TYPE_OUT && SettingsStore.showSenderAvatars();
+            if (showAvatar) {
+                vh.senderAvatarBox.setVisibility(View.VISIBLE);
+                long seed = msg.senderUserId > 0L ? msg.senderUserId : msg.senderId;
+                int avatarColor = ThemeManager.getAvatarColor(ctx, seed);
+                GradientDrawable avatarBg = new GradientDrawable();
+                avatarBg.setColor(avatarColor);
+                avatarBg.setCornerRadius(dp(ctx, 2));
+                vh.senderAvatarBox.setBackgroundDrawable(avatarBg);
+                vh.senderAvatarInitial.setBackgroundDrawable(avatarBg);
+                String senderName = msg.senderName == null ? "" : msg.senderName.trim();
+                String initial = senderName.isEmpty() ? "?"
+                        : senderName.substring(0, senderName.offsetByCodePoints(0, 1)).toUpperCase(Locale.getDefault());
+                vh.senderAvatarInitial.setText(initial);
+                String avatarPath = TdLibManager.getInstance().getSenderAvatarPath(msg);
+                if (avatarPath == null || avatarPath.isEmpty()) {
+                    int avatarFileId = TdLibManager.getInstance().getSenderAvatarFileId(msg);
+                    if (avatarFileId > 0) TdLibManager.getInstance().downloadFile(avatarFileId, 8);
+                    vh.senderAvatar.setTag(null);
+                    vh.senderAvatar.setImageDrawable(null);
+                    vh.senderAvatar.setVisibility(View.GONE);
+                    vh.senderAvatarInitial.setVisibility(View.VISIBLE);
+                } else {
+                    final ImageView avatarImage = vh.senderAvatar;
+                    final TextView avatarInitial = vh.senderAvatarInitial;
+                    avatarImage.setVisibility(View.VISIBLE);
+                    avatarInitial.setVisibility(View.VISIBLE);
+                    BitmapMemoryCache.AsyncLoader.load(avatarImage, avatarPath, 96, 96,
+                            new BitmapMemoryCache.AsyncLoader.Callback() {
+                                @Override public void onLoaded(Bitmap bitmap) {
+                                    if (bitmap != null) {
+                                        avatarImage.setVisibility(View.VISIBLE);
+                                        avatarInitial.setVisibility(View.GONE);
+                                    } else {
+                                        avatarImage.setVisibility(View.GONE);
+                                        avatarInitial.setVisibility(View.VISIBLE);
+                                    }
+                                }
+                            });
+                }
+            } else {
+                vh.senderAvatarBox.setVisibility(View.GONE);
+                vh.senderAvatar.setTag(null);
+                vh.senderAvatar.setImageDrawable(null);
+            }
+        }
         if (vh.sender != null) {
             boolean named = msg.senderName != null && !msg.senderName.isEmpty();
             boolean sentAsChat = msg.senderId != 0L && msg.senderUserId == 0L;
@@ -434,6 +490,7 @@ public class MessageAdapter extends BaseAdapter {
         if (msg.replyToMessageId > 0 && vh.replyQuote != null) {
             vh.replyQuote.setVisibility(View.VISIBLE);
             vh.replyQuote.setBackgroundColor(ThemeManager.getSelectionColor(ctx));
+            if (vh.replyAccent != null) vh.replyAccent.setBackgroundColor(ThemeManager.getAccentColor(ctx));
             vh.replySender.setTextColor(ThemeManager.getAccentColor(ctx));
             vh.replyText.setTextColor(ThemeManager.getSecondaryTextColor(ctx));
             MessageItem replied = getMessage(msg.replyToMessageId);
@@ -755,7 +812,75 @@ public class MessageAdapter extends BaseAdapter {
             }
         }
 
+        renderReactions(vh, msg, ctx);
+
         return convertView;
+    }
+
+    private void renderReactions(ViewHolder vh, final MessageItem msg, final Context ctx) {
+        if (vh.reactions == null) return;
+        vh.reactions.removeAllViews();
+        if (!SettingsStore.reactionsEnabled() || msg.id <= 0L || msg.isSending || msg.sendFailed
+                || msg.reactions.isEmpty()) {
+            vh.reactions.setVisibility(View.GONE);
+            return;
+        }
+        vh.reactions.setVisibility(View.VISIBLE);
+        LinearLayout row = null;
+        int inRow = 0;
+        for (final Reaction reaction : msg.reactions) {
+            if (row == null || inRow >= 4) {
+                row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                vh.reactions.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                inRow = 0;
+            }
+            int accent = ThemeManager.getAccentColor(ctx);
+            TextView chip = new TextView(ctx);
+            String text = reaction.label();
+            if (reaction.count > 1) text += " " + reaction.count;
+            chip.setText(text);
+            chip.setTextSize(14);
+            chip.setSingleLine(true);
+            chip.setTextColor(reaction.chosen ? accent : ThemeManager.getPrimaryTextColor(ctx));
+            chip.setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(reaction.chosen ? ThemeManager.getSelectionColor(ctx)
+                    : (ThemeManager.isHoloDark() ? 0x22FFFFFF : 0x22000000));
+            bg.setCornerRadius(dp(ctx, 12));
+            bg.setStroke(dp(ctx, 1), reaction.chosen ? accent : ThemeManager.getDividerColor(ctx));
+            chip.setBackgroundDrawable(bg);
+            chip.setOnClickListener(v -> {
+                if (actionListener != null) actionListener.onReactionClicked(msg, reaction);
+            });
+            chip.setOnLongClickListener(v -> {
+                if (actionListener != null) actionListener.onAddReactionClicked(msg);
+                return true;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, dp(ctx, 5), dp(ctx, 4));
+            row.addView(chip, lp);
+            inRow++;
+        }
+        if (row != null && SettingsStore.reactionsEnabled()) {
+            TextView add = new TextView(ctx);
+            add.setText("+");
+            add.setTextSize(15);
+            add.setTextColor(ThemeManager.getAccentColor(ctx));
+            add.setPadding(dp(ctx, 8), dp(ctx, 2), dp(ctx, 8), dp(ctx, 3));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0x00000000);
+            bg.setCornerRadius(dp(ctx, 12));
+            bg.setStroke(dp(ctx, 1), ThemeManager.getDividerColor(ctx));
+            add.setBackgroundDrawable(bg);
+            add.setOnClickListener(v -> {
+                if (actionListener != null) actionListener.onAddReactionClicked(msg);
+            });
+            row.addView(add, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
     }
 
     private void bindAlbum(LinearLayout container, List<MessageItem> items, final View rowView, Context ctx) {
@@ -889,9 +1014,13 @@ public class MessageAdapter extends BaseAdapter {
         int bubblePadding;
         int bubbleStyle = -1;
         View replyQuote;
+        View replyAccent;
         TextView replySender;
         TextView replyText;
         TextView sender;
+        View senderAvatarBox;
+        ImageView senderAvatar;
+        TextView senderAvatarInitial;
         ImageView photo;
         StickerArtwork artwork;
         int photoWidth;
@@ -906,5 +1035,6 @@ public class MessageAdapter extends BaseAdapter {
         TextView time;
         ColorStateList timeColors;
         TextView comments;
+        LinearLayout reactions;
     }
 }

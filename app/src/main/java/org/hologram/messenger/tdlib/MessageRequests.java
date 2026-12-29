@@ -48,6 +48,10 @@ final class MessageRequests {
         return new JSONObject().put("@type", "messageTopicForum").put("forum_topic_id", forumTopicId);
     }
 
+    static JSONObject threadTopic(long messageThreadId) throws JSONException {
+        return new JSONObject().put("@type", "messageTopicThread").put("message_thread_id", messageThreadId);
+    }
+
     static JSONObject messageRequest(long chatId, JSONObject content, long replyToMessageId) throws JSONException {
         return messageRequest(chatId, content, replyToMessageId, 0);
     }

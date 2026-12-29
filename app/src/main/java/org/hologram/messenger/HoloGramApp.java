@@ -47,6 +47,7 @@ public class HoloGramApp extends Application {
                 startedActivities++;
             }
             @Override public void onActivityResumed(Activity activity) {
+                ThemeManager.applyAccentToViewTree(activity);
                 if (!(activity instanceof LockActivity) && PasscodeManager.isEnabled(HoloGramApp.this)
                         && !PasscodeManager.isUnlocked()) {
                     Intent lock = new Intent(HoloGramApp.this, LockActivity.class);

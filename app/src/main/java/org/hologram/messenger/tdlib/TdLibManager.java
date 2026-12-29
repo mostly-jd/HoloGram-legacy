@@ -16,6 +16,7 @@ import org.hologram.messenger.model.ChatSender;
 import org.hologram.messenger.model.ForumTopicItem;
 import org.hologram.messenger.model.MessageItem;
 import org.hologram.messenger.model.Poll;
+import org.hologram.messenger.model.Reaction;
 import org.hologram.messenger.model.StickerAsset;
 import org.hologram.messenger.model.UserProfile;
 import org.hologram.messenger.net.ProxyManager;
@@ -204,6 +205,10 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
     private volatile long activeChatId = 0;
     private final ConcurrentHashMap<Long, String> userStatusTypes = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, Long> userStatusTimes = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, String> userAvatarPaths = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Integer> userAvatarFileIds = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, Long> avatarFileUsers = new ConcurrentHashMap<>();
+    private final Set<Long> userAvatarRequested = Collections.newSetFromMap(new ConcurrentHashMap<Long, Boolean>());
     private final ConcurrentHashMap<Integer, String> viewOnceFileKeys = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, ChatAction> chatActions = new ConcurrentHashMap<>();
     private final AtomicLong chatActionSequence = new AtomicLong();
@@ -383,6 +388,72 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         String name = userNames.get(userId);
         return name == null ? "" : name;
     }
+
+    /** Returns a cached local profile-photo path for the message sender, if available. */
+    public String getSenderAvatarPath(MessageItem message) {
+        if (message == null) return null;
+        if (message.senderUserId > 0L) return userAvatarPaths.get(message.senderUserId);
+        ChatItem chat = chatMap.get(message.senderId);
+        if (chat == null) return null;
+        if (chat.smallAvatarPath != null && !chat.smallAvatarPath.isEmpty()) return chat.smallAvatarPath;
+        if (chat.smallAvatarId > 0) {
+            String path = getCompletedFilePath(chat.smallAvatarId);
+            if (path != null) chat.smallAvatarPath = path;
+            return path;
+        }
+        return null;
+    }
+
+    /** Returns the avatar file id for a message sender; starts a background user lookup if needed. */
+    public int getSenderAvatarFileId(MessageItem message) {
+        if (message == null) return 0;
+        if (message.senderUserId > 0L) {
+            long uid = message.senderUserId;
+            Integer cached = userAvatarFileIds.get(uid);
+            if (cached != null) return cached;
+            requestUserAvatarIfNeeded(uid);
+            return 0;
+        }
+        ChatItem chat = chatMap.get(message.senderId);
+        return chat == null ? 0 : chat.smallAvatarId;
+    }
+
+    private void requestUserAvatarIfNeeded(long uid) {
+        if (uid <= 0L || userAvatarRequested.contains(uid) || userAvatarFileIds.containsKey(uid)) return;
+        userAvatarRequested.add(uid);
+        try {
+            send(new JSONObject().put("@type", "getUser").put("user_id", uid)
+                    .put("@extra", "avatar_user_" + uid));
+        } catch (JSONException ignored) {
+            userAvatarRequested.remove(uid);
+        }
+    }
+
+    private void parseUserAvatar(long uid, JSONObject user) {
+        if (uid <= 0L || user == null) return;
+        JSONObject photo = user.optJSONObject("profile_photo");
+        JSONObject avatar = photo == null ? null : photo.optJSONObject("small");
+        if (avatar == null || avatar.optInt("id", 0) <= 0) avatar = photo == null ? null : photo.optJSONObject("big");
+        if (avatar == null || avatar.optInt("id", 0) <= 0) {
+            userAvatarFileIds.put(uid, 0);
+            return;
+        }
+        int fileId = avatar.optInt("id", 0);
+        JSONObject local = avatar.optJSONObject("local");
+        String path = local != null && local.optBoolean("is_downloading_completed", false)
+                ? local.optString("path", "") : null;
+        userAvatarFileIds.put(uid, fileId);
+        avatarFileUsers.put(fileId, uid);
+        if (path != null && !path.isEmpty()) userAvatarPaths.put(uid, path);
+        else downloadFile(fileId, 8);
+    }
+
+    private void notifySenderAvatarUpdated(long uid) {
+        final long userId = uid;
+        mainHandler.post(() -> {
+            for (UpdateListener listener : listeners) listener.onSenderAvatarUpdated(userId);
+        });
+    }
     public void setActiveChatId(long chatId) { this.activeChatId = chatId; }
     public long getActiveChatId() { return activeChatId; }
 
@@ -426,6 +497,10 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         userNames.clear();
         userStatusTypes.clear();
         userStatusTimes.clear();
+        userAvatarPaths.clear();
+        userAvatarFileIds.clear();
+        avatarFileUsers.clear();
+        userAvatarRequested.clear();
         viewOnceFileKeys.clear();
         chatActions.clear();
         replyKeyboards.clear();
@@ -1159,12 +1234,32 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         }
     }
 
+    public boolean sendFormattedMessageInThread(long chatId, long threadId, TextFormatHelper.FormattedPayload text,
+                                                long replyToMessageId) {
+        try {
+            JSONObject content = new JSONObject().put("@type", "inputMessageText").put("text", formattedText(text));
+            return sendMessageRequest(chatId, content, replyToMessageId, 0, threadId);
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
     public boolean sendSticker(long chatId, int fileId, int width, int height, String emoji, long replyToMessageId) {
         return sendSticker(chatId, fileId, width, height, emoji, replyToMessageId, 0);
     }
 
     public boolean sendSticker(long chatId, int fileId, int width, int height, String emoji, long replyToMessageId,
                                int forumTopicId) {
+        return sendStickerInternal(chatId, 0L, fileId, width, height, emoji, replyToMessageId, forumTopicId);
+    }
+
+    public boolean sendStickerInThread(long chatId, long threadId, int fileId, int width, int height, String emoji,
+                                       long replyToMessageId) {
+        return sendStickerInternal(chatId, threadId, fileId, width, height, emoji, replyToMessageId, 0);
+    }
+
+    private boolean sendStickerInternal(long chatId, long threadId, int fileId, int width, int height, String emoji,
+                                        long replyToMessageId, int forumTopicId) {
         if (fileId <= 0) return false;
         try {
             JSONObject file = new JSONObject().put("@type", "inputFileId").put("id", fileId);
@@ -1172,7 +1267,7 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                     .put("width", Math.max(0, width)).put("height", Math.max(0, height));
             JSONObject content = new JSONObject().put("@type", "inputMessageSticker").put("sticker", sticker)
                     .put("emoji", emoji == null ? "" : emoji);
-            return sendMessageRequest(chatId, content, replyToMessageId, forumTopicId);
+            return sendMessageRequest(chatId, content, replyToMessageId, forumTopicId, threadId);
         } catch (JSONException e) {
             return false;
         }
@@ -1309,6 +1404,30 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         }
     }
 
+    public String sendInlineResultInThread(long chatId, long threadId, long queryId, String resultId,
+                                           long replyToMessageId, boolean hideViaBot, ActionReply reply) {
+        if (chatId == 0L || threadId <= 0L || queryId == 0L || resultId == null || resultId.isEmpty()) return null;
+        if (!canSubmitMessage(chatId)) return null;
+        try {
+            JSONObject request = new JSONObject().put("@type", "sendInlineQueryResultMessage")
+                    .put("chat_id", chatId).put("options", JSONObject.NULL)
+                    .put("query_id", String.valueOf(queryId)).put("result_id", resultId)
+                    .put("hide_via_bot", hideViaBot)
+                    .put("topic_id", MessageRequests.threadTopic(threadId));
+            if (replyToMessageId > 0) {
+                request.put("reply_to", new JSONObject().put("@type", "inputMessageReplyToMessage")
+                        .put("message_id", replyToMessageId));
+            }
+            return requestAction(request, reply, (tag, result) -> {
+                if (result != null && "message".equals(result.optString("@type"))) {
+                    notifySentMessage(parseMessage(result), 0L);
+                }
+            });
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
     public String sendInlineResult(long chatId, long queryId, String resultId, long replyToMessageId,
                                    int forumTopicId, boolean hideViaBot, ActionReply reply) {
         if (chatId == 0L || queryId == 0L || resultId == null || resultId.isEmpty()) return null;
@@ -1392,6 +1511,16 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
 
     public boolean sendMediaMessage(long chatId, int mediaType, File file, String caption, long replyToMessageId,
                                     int forumTopicId) {
+        return sendMediaMessageInternal(chatId, 0L, mediaType, file, caption, replyToMessageId, forumTopicId);
+    }
+
+    public boolean sendMediaMessageInThread(long chatId, long threadId, int mediaType, File file, String caption,
+                                            long replyToMessageId) {
+        return sendMediaMessageInternal(chatId, threadId, mediaType, file, caption, replyToMessageId, 0);
+    }
+
+    private boolean sendMediaMessageInternal(long chatId, long threadId, int mediaType, File file, String caption,
+                                             long replyToMessageId, int forumTopicId) {
         if (!isValidLocalFile(file)) return false;
         try {
             JSONObject content;
@@ -1410,7 +1539,7 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                     return false;
             }
             content.put("caption", buildFormattedTextJson(caption));
-            return sendMessageRequest(chatId, content, replyToMessageId, forumTopicId);
+            return sendMessageRequest(chatId, content, replyToMessageId, forumTopicId, threadId);
         } catch (JSONException e) {
             return false;
         }
@@ -1419,6 +1548,16 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
     /** Sends up to 10 photos as one Telegram album; the caption is attached to the first item. */
     public String sendMediaAlbum(long chatId, List<File> files, String caption, long replyToMessageId,
                                  int forumTopicId, ActionReply reply) {
+        return sendMediaAlbumInternal(chatId, 0L, files, caption, replyToMessageId, forumTopicId, reply);
+    }
+
+    public String sendMediaAlbumInThread(long chatId, long threadId, List<File> files, String caption,
+                                         long replyToMessageId, ActionReply reply) {
+        return sendMediaAlbumInternal(chatId, threadId, files, caption, replyToMessageId, 0, reply);
+    }
+
+    private String sendMediaAlbumInternal(long chatId, long threadId, List<File> files, String caption,
+                                          long replyToMessageId, int forumTopicId, ActionReply reply) {
         if (files == null || files.isEmpty() || files.size() > 10 || !canSubmitMessage(chatId)) return null;
         try {
             JSONArray contents = new JSONArray();
@@ -1435,7 +1574,8 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
             }
             JSONObject request = new JSONObject().put("@type", "sendMessageAlbum")
                     .put("chat_id", chatId).put("input_message_contents", contents);
-            if (forumTopicId > 0) request.put("topic_id", MessageRequests.topic(forumTopicId));
+            if (threadId > 0L) request.put("topic_id", MessageRequests.threadTopic(threadId));
+            else if (forumTopicId > 0) request.put("topic_id", MessageRequests.topic(forumTopicId));
             if (replyToMessageId > 0) {
                 request.put("reply_to", new JSONObject().put("@type", "inputMessageReplyToMessage")
                         .put("message_id", replyToMessageId));
@@ -1457,6 +1597,16 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
     public String sendRecording(long chatId, File file, int duration, int side, boolean video, long replyToMessageId,
                                 ActionReply reply) {
         return sendRecording(chatId, file, duration, side, video, replyToMessageId, 0, reply);
+    }
+
+    public String sendRecordingInThread(long chatId, long threadId, File file, int duration, int side, boolean video,
+                                        long replyToMessageId, ActionReply reply) {
+        if (!isValidLocalFile(file) || duration <= 0 || duration > (video ? 60 : 600)
+                || (video && (side <= 0 || side > 640))) return null;
+        try {
+            return submitMessage(chatId, MessageRequests.recording(file, duration, side, video), replyToMessageId,
+                    0, threadId, reply, UPLOAD_TIMEOUT_MS);
+        } catch (JSONException e) { return null; }
     }
 
     public String sendRecording(long chatId, File file, int duration, int side, boolean video, long replyToMessageId,
@@ -1496,12 +1646,27 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         } catch (JSONException | IllegalArgumentException e) { return null; }
     }
 
+    public String sendPollInThread(long chatId, long threadId, String question, List<String> options, boolean anonymous,
+                                   boolean multiple, int correct, String explanation, long replyToMessageId,
+                                   ActionReply reply) {
+        try {
+            return submitMessage(chatId, Poll.input(question, options, anonymous, multiple, correct, explanation),
+                    replyToMessageId, 0, threadId, reply, ACTION_TIMEOUT_MS);
+        } catch (JSONException | IllegalArgumentException e) { return null; }
+    }
+
     public String sendRichPost(long chatId, JSONObject content, long replyToMessageId, ActionReply reply) {
         return sendRichPost(chatId, content, replyToMessageId, 0, reply);
     }
 
     public String sendRichPost(long chatId, JSONObject content, long replyToMessageId, int forumTopicId, ActionReply reply) {
         try { return submitMessage(chatId, content, replyToMessageId, forumTopicId, reply); }
+        catch (JSONException e) { return null; }
+    }
+
+    public String sendRichPostInThread(long chatId, long threadId, JSONObject content, long replyToMessageId,
+                                       ActionReply reply) {
+        try { return submitMessage(chatId, content, replyToMessageId, 0, threadId, reply, ACTION_TIMEOUT_MS); }
         catch (JSONException e) { return null; }
     }
 
@@ -1572,26 +1737,43 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
 
     public boolean sendAudioMessage(long chatId, File file, AudioInfo info, String caption, long replyToMessageId,
                                     int forumTopicId) {
+        return sendAudioMessageInternal(chatId, 0L, file, info, caption, replyToMessageId, forumTopicId);
+    }
+
+    public boolean sendAudioMessageInThread(long chatId, long threadId, File file, AudioInfo info, String caption,
+                                            long replyToMessageId) {
+        return sendAudioMessageInternal(chatId, threadId, file, info, caption, replyToMessageId, 0);
+    }
+
+    private boolean sendAudioMessageInternal(long chatId, long threadId, File file, AudioInfo info, String caption,
+                                             long replyToMessageId, int forumTopicId) {
         if (info == null || !isValidLocalFile(file)) return false;
         try {
             JSONObject audio = new JSONObject().put("duration", info.duration)
                     .put("title", info.title).put("performer", info.artist);
             JSONObject content = newMediaContent("Audio", "audio", file, audio);
             content.put("caption", buildFormattedTextJson(caption));
-            return sendMessageRequest(chatId, content, replyToMessageId, forumTopicId);
+            return sendMessageRequest(chatId, content, replyToMessageId, forumTopicId, threadId);
         } catch (JSONException e) {
             return false;
         }
     }
 
     private synchronized boolean sendMessageRequest(long chatId, JSONObject content, long replyToMessageId) throws JSONException {
-        return sendMessageRequest(chatId, content, replyToMessageId, 0);
+        return sendMessageRequest(chatId, content, replyToMessageId, 0, 0L);
     }
 
     private synchronized boolean sendMessageRequest(long chatId, JSONObject content, long replyToMessageId,
                                                     int forumTopicId) throws JSONException {
+        return sendMessageRequest(chatId, content, replyToMessageId, forumTopicId, 0L);
+    }
+
+    private synchronized boolean sendMessageRequest(long chatId, JSONObject content, long replyToMessageId,
+                                                    int forumTopicId, long threadId) throws JSONException {
         if (!canSubmitMessage(chatId)) return false;
-        send(messageRequest(chatId, content, replyToMessageId, forumTopicId).put("@extra", "send_message"));
+        JSONObject request = messageRequest(chatId, content, replyToMessageId, forumTopicId);
+        if (threadId > 0L) request.put("topic_id", MessageRequests.threadTopic(threadId));
+        send(request.put("@extra", "send_message"));
         return true;
     }
 
@@ -1607,8 +1789,15 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
 
     private synchronized String submitMessage(long chatId, JSONObject content, long replyToMessageId,
                                               int forumTopicId, ActionReply reply, long timeoutMs) throws JSONException {
+        return submitMessage(chatId, content, replyToMessageId, forumTopicId, 0L, reply, timeoutMs);
+    }
+
+    private synchronized String submitMessage(long chatId, JSONObject content, long replyToMessageId,
+                                              int forumTopicId, long threadId, ActionReply reply, long timeoutMs) throws JSONException {
         if (!canSubmitMessage(chatId)) return null;
-        return requestAction(messageRequest(chatId, content, replyToMessageId, forumTopicId), reply, (tag, result) -> {
+        JSONObject request = messageRequest(chatId, content, replyToMessageId, forumTopicId);
+        if (threadId > 0L) request.put("topic_id", MessageRequests.threadTopic(threadId));
+        return requestAction(request, reply, (tag, result) -> {
             if (result != null && "message".equals(result.optString("@type"))) notifySentMessage(parseMessage(result), 0L);
         }, timeoutMs);
     }
@@ -1672,6 +1861,16 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                     .put("action", action);
             if (forumTopicId > 0) req.put("topic_id", MessageRequests.topic(forumTopicId));
             send(req);
+        } catch (JSONException ignored) {}
+    }
+
+    public void sendTypingActionInThread(long chatId, long threadId) {
+        if (chatId == 0L || threadId <= 0L || clientPtr == 0L || resetting
+                || !AUTH_READY.equals(currentAuthState)) return;
+        try {
+            send(new JSONObject().put("@type", "sendChatAction").put("chat_id", chatId)
+                    .put("topic_id", MessageRequests.threadTopic(threadId))
+                    .put("action", new JSONObject().put("@type", "chatActionTyping")));
         } catch (JSONException ignored) {}
     }
 
@@ -2000,8 +2199,9 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                 String ln = user.optString("last_name", "");
                 String full = (fn + " " + ln).trim();
                 userNames.put(uid, full);
-                JSONObject ut = user.optJSONObject("type");
-                if (ut != null && "userTypeBot".equals(ut.optString("@type", ""))) botUsers.put(uid, Boolean.TRUE);
+                parseUserAvatar(uid, user);
+                JSONObject userType = user.optJSONObject("type");
+                if (userType != null && "userTypeBot".equals(userType.optString("@type", ""))) botUsers.put(uid, Boolean.TRUE);
                 applyUserStatus(uid, user.optJSONObject("status"));
                 if (uid == myUserId) {
                     myFullName = full;
@@ -2019,6 +2219,13 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
             applyChatAction(obj.optLong("chat_id", 0L), obj.optJSONObject("action"));
         } else if ("updateChatActionBar".equals(type)) {
             notifyChatsUpdated();
+        } else if ("user".equals(type) && extra.startsWith("avatar_user_")) {
+            long uid = obj.optLong("id", parseLongSafe(extra.substring("avatar_user_".length())));
+            if (uid > 0L) {
+                userAvatarRequested.remove(uid);
+                parseUserAvatar(uid, obj);
+                notifySenderAvatarUpdated(uid);
+            }
         } else if ("user".equals(type) && extra.startsWith("user_status_")) {
             long uid = obj.optLong("id", parseLongSafe(extra.substring("user_status_".length())));
             JSONObject ut = obj.optJSONObject("type");
@@ -2232,6 +2439,8 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
                         updated.senderName = cached.senderName;
                         updated.mediaAlbumId = cached.mediaAlbumId;
                         updated.commentCount = cached.commentCount;
+                        updated.reactions.clear();
+                        updated.reactions.addAll(cached.reactions);
                         updated.isSending = cached.isSending;
                         updated.sendFailed = cached.sendFailed;
                         updated.canRetrySend = cached.canRetrySend;
@@ -2251,12 +2460,22 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
             long cid = obj.optLong("chat_id");
             long mid = obj.optLong("message_id");
             JSONObject interaction = obj.optJSONObject("interaction_info");
-            JSONObject replyInfo = interaction == null ? null : interaction.optJSONObject("reply_info");
-            int count = replyInfo == null ? 0 : Math.max(0, replyInfo.optInt("reply_count", 0));
             MessageItem cached = messageCache.get(cid + "_" + mid);
             if (cached != null) {
-                cached.commentCount = count;
+                applyInteractionInfo(cached, interaction);
                 if (cid == activeChatId) notifyMessageEdited(cached);
+            } else if (cid == activeChatId) {
+                fetchEditedMessage(cid, mid);
+            }
+        } else if ("updateMessageReactions".equals(type)) {
+            long cid = obj.optLong("chat_id");
+            long mid = obj.optLong("message_id");
+            MessageItem cached = messageCache.get(cid + "_" + mid);
+            if (cached != null) {
+                parseReactionList(cached, obj.optJSONArray("reactions"));
+                if (cid == activeChatId) notifyMessageEdited(cached);
+            } else if (cid == activeChatId) {
+                fetchEditedMessage(cid, mid);
             }
         } else if ("updateMessageEdited".equals(type)) {
             long cid = obj.optLong("chat_id");
@@ -2516,6 +2735,11 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         if (completed && path.length() > 0) {
             completedFilePaths.put(fileId, path);
             requestedDownloads.remove(fileId);
+            Long avatarUser = avatarFileUsers.get(fileId);
+            if (avatarUser != null) {
+                userAvatarPaths.put(avatarUser, path);
+                notifySenderAvatarUpdated(avatarUser);
+            }
             onViewOnceDownloaded(fileId, path);
             notifyDownloaded(fileId, path);
         } else if (local.optBoolean("is_downloading_active", false)) {
@@ -3094,8 +3318,7 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         MessageItem m = new MessageItem(id, chatId);
         m.mediaAlbumId = msgObj.optLong("media_album_id", 0L);
         JSONObject interactionInfo = msgObj.optJSONObject("interaction_info");
-        JSONObject replyInfo = interactionInfo == null ? null : interactionInfo.optJSONObject("reply_info");
-        if (replyInfo != null) m.commentCount = Math.max(0, replyInfo.optInt("reply_count", 0));
+        applyInteractionInfo(m, interactionInfo);
         m.date = msgObj.optLong("date", 0);
         m.editDate = msgObj.optLong("edit_date", 0);
         m.isOutgoing = msgObj.optBoolean("is_outgoing", false);
@@ -3383,6 +3606,69 @@ public final class TdLibManager implements ExteriaAuthBridge.Transport {
         try {
             return requestAction(new JSONObject().put("@type", "recognizeSpeech")
                     .put("chat_id", chatId).put("message_id", messageId), reply);
+        } catch (JSONException e) { return null; }
+    }
+
+    private static void applyInteractionInfo(MessageItem message, JSONObject interaction) {
+        if (message == null) return;
+        message.commentCount = 0;
+        message.reactions.clear();
+        if (interaction == null) return;
+        JSONObject replyInfo = interaction.optJSONObject("reply_info");
+        if (replyInfo != null) message.commentCount = Math.max(0, replyInfo.optInt("reply_count", 0));
+        JSONObject reactions = interaction.optJSONObject("reactions");
+        if (reactions != null) parseReactionList(message, reactions.optJSONArray("reactions"));
+    }
+
+    private static void parseReactionList(MessageItem message, JSONArray list) {
+        message.reactions.clear();
+        if (list == null) return;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject raw = list.optJSONObject(i);
+            if (raw == null) continue;
+            JSONObject type = raw.optJSONObject("type");
+            String kind = type == null ? "" : type.optString("@type", "");
+            String emoji = "";
+            long customId = 0L;
+            boolean paid = false;
+            if ("reactionTypeEmoji".equals(kind)) emoji = type.optString("emoji", "");
+            else if ("reactionTypeCustomEmoji".equals(kind)) customId = type.optLong("custom_emoji_id", 0L);
+            else if ("reactionTypePaid".equals(kind)) paid = true;
+            int count = Math.max(1, raw.optInt("total_count", 0));
+            message.reactions.add(new Reaction(emoji, customId, count, raw.optBoolean("is_chosen", false), paid));
+        }
+    }
+
+    private static JSONObject reactionTypeJson(Reaction reaction) throws JSONException {
+        if (reaction.customEmojiId != 0L) {
+            return new JSONObject().put("@type", "reactionTypeCustomEmoji")
+                    .put("custom_emoji_id", reaction.customEmojiId);
+        }
+        return new JSONObject().put("@type", "reactionTypeEmoji").put("emoji", reaction.emoji);
+    }
+
+    public String setMessageReaction(long chatId, long messageId, Reaction reaction, ActionReply reply) {
+        if (chatId == 0L || messageId <= 0L || reaction == null) return null;
+        try {
+            JSONObject type = reactionTypeJson(reaction);
+            JSONObject request;
+            if (reaction.chosen) {
+                request = new JSONObject().put("@type", "removeMessageReaction")
+                        .put("chat_id", chatId).put("message_id", messageId).put("reaction_type", type);
+            } else {
+                request = new JSONObject().put("@type", "setMessageReactions")
+                        .put("chat_id", chatId).put("message_id", messageId)
+                        .put("reaction_types", new JSONArray().put(type)).put("is_big", false);
+            }
+            return requestAction(request, reply);
+        } catch (JSONException e) { return null; }
+    }
+
+    public String requestAvailableReactions(long chatId, long messageId, ActionReply reply) {
+        if (chatId == 0L || messageId <= 0L) return null;
+        try {
+            return requestAction(new JSONObject().put("@type", "getMessageAvailableReactions")
+                    .put("chat_id", chatId).put("message_id", messageId).put("row_size", 20), reply);
         } catch (JSONException e) { return null; }
     }
 

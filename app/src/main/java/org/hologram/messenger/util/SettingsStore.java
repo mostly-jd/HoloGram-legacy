@@ -11,10 +11,14 @@ public final class SettingsStore {
     private static final String KEY_LANGUAGE = "app_language";
     private static final String KEY_PREMIUM_CLIENT_PACK = "premium_client_pack";
     private static final String KEY_SAVE_TO_GALLERY = "save_to_gallery";
+    private static final String KEY_SHOW_SENDER_AVATARS = "show_sender_avatars";
+    private static final String KEY_REACTIONS_ENABLED = "reactions_enabled";
     private static volatile float textScale = 1.0f;
     private static volatile boolean sendOnEnter = false;
     private static volatile boolean premiumClientPack = true;
     private static volatile boolean saveToGallery = true;
+    private static volatile boolean showSenderAvatars = true;
+    private static volatile boolean reactionsEnabled = true;
 
     private SettingsStore() {}
 
@@ -24,6 +28,8 @@ public final class SettingsStore {
         sendOnEnter = p.getBoolean(KEY_SEND_ON_ENTER, false);
         premiumClientPack = p.getBoolean(KEY_PREMIUM_CLIENT_PACK, true);
         saveToGallery = p.getBoolean(KEY_SAVE_TO_GALLERY, true);
+        showSenderAvatars = p.getBoolean(KEY_SHOW_SENDER_AVATARS, true);
+        reactionsEnabled = p.getBoolean(KEY_REACTIONS_ENABLED, true);
     }
 
     public static float textScale() { return textScale; }
@@ -52,6 +58,20 @@ public final class SettingsStore {
     public static void setSaveToGallery(Context context, boolean enabled) {
         saveToGallery = enabled;
         prefs(context).edit().putBoolean(KEY_SAVE_TO_GALLERY, enabled).apply();
+    }
+
+    public static boolean showSenderAvatars() { return showSenderAvatars; }
+
+    public static void setShowSenderAvatars(Context context, boolean enabled) {
+        showSenderAvatars = enabled;
+        prefs(context).edit().putBoolean(KEY_SHOW_SENDER_AVATARS, enabled).apply();
+    }
+
+    public static boolean reactionsEnabled() { return reactionsEnabled; }
+
+    public static void setReactionsEnabled(Context context, boolean enabled) {
+        reactionsEnabled = enabled;
+        prefs(context).edit().putBoolean(KEY_REACTIONS_ENABLED, enabled).apply();
     }
 
     public static String languageCode(Context context) {

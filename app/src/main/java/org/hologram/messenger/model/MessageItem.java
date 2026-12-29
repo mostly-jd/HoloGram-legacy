@@ -60,6 +60,7 @@ public class MessageItem {
     public boolean isRichPost;
     public String richPostJson;
     public BotKeyboard botKeyboard;
+    public final java.util.List<Reaction> reactions = new java.util.ArrayList<>();
 
     public MessageItem(long id, long chatId) {
         this.id = id;

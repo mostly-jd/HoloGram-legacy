@@ -44,6 +44,7 @@ import org.hologram.messenger.model.ChatSender;
 import org.hologram.messenger.model.ForumTopicItem;
 import org.hologram.messenger.model.MessageItem;
 import org.hologram.messenger.model.Poll;
+import org.hologram.messenger.model.Reaction;
 import org.hologram.messenger.model.StickerAsset;
 import org.hologram.messenger.tdlib.TdLibManager;
 import org.hologram.messenger.tdlib.UpdateListener;
@@ -72,6 +73,16 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
     public static final String EXTRA_CHAT_ID = "chat_id";
     public static final String EXTRA_CHAT_TITLE = "chat_title";
     public static final String EXTRA_FOCUS_MESSAGE_ID = "focus_message_id";
+    public static final String EXTRA_COMMENTS_CHANNEL_ID = "comments_channel_id";
+    public static final String EXTRA_COMMENTS_POST_ID = "comments_post_id";
+    public static final String EXTRA_COMMENTS_PREVIEW = "comments_preview";
+
+    public static Intent commentsIntent(Context context, long channelChatId, long postMessageId, String preview) {
+        return new Intent(context, ChatActivity.class)
+                .putExtra(EXTRA_COMMENTS_CHANNEL_ID, channelChatId)
+                .putExtra(EXTRA_COMMENTS_POST_ID, postMessageId)
+                .putExtra(EXTRA_COMMENTS_PREVIEW, preview);
+    }
     private static final int REQ_PICK_PHOTO = 101;
     private static final int REQ_PICK_VIDEO = 102;
     private static final int REQ_PICK_FILE = 103;
@@ -98,10 +109,21 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
     private static final int CTX_BURN = 13;
     private static final int CTX_COMMENTS = 14;
     private static final int CTX_TRANSCRIBE = 15;
+    private static final int CTX_REACT = 16;
     private static final Pattern INLINE_PATTERN = Pattern.compile("(?:^|\\s)@([A-Za-z0-9_]{3,})(?:\\s+([\\s\\S]*))?$");
 
     private long chatId;
     private String chatTitle;
+    private boolean commentsMode;
+    private long commentsChannelId;
+    private long commentsPostId;
+    private String commentsPreview = "";
+    private long commentsThreadId;
+    private int commentsCount;
+    private boolean commentsHistoryEnded;
+    private boolean commentsHistoryLoading;
+    private String commentsHistoryTag;
+    private String commentsThreadResolveTag;
     private ListView lvMessages;
     private ListView lvTopics;
     private ListView lvInlineResults;
@@ -168,11 +190,21 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         chatId = getIntent().getLongExtra(EXTRA_CHAT_ID, 0L);
         chatTitle = getIntent().getStringExtra(EXTRA_CHAT_TITLE);
         focusMessageId = getIntent().getLongExtra(EXTRA_FOCUS_MESSAGE_ID, 0L);
+        commentsChannelId = getIntent().getLongExtra(EXTRA_COMMENTS_CHANNEL_ID, 0L);
+        commentsPostId = getIntent().getLongExtra(EXTRA_COMMENTS_POST_ID, 0L);
+        commentsMode = commentsChannelId != 0L && commentsPostId > 0L;
+        commentsPreview = getIntent().getStringExtra(EXTRA_COMMENTS_PREVIEW);
+        if (commentsPreview == null) commentsPreview = "";
+        if (commentsMode) {
+            chatId = 0L;
+            chatTitle = "Comments";
+            focusMessageId = 0L;
+        }
 
         ActionBar ab = getActionBar();
         if (ab != null) {
             ab.setDisplayHomeAsUpEnabled(true);
-            ab.setTitle(chatTitle != null ? chatTitle : "Chat");
+            ab.setTitle(commentsMode ? "Comments" : (chatTitle != null ? chatTitle : "Chat"));
             setupChatHeader(ab);
         }
 
@@ -255,7 +287,10 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
             @Override public void afterTextChanged(Editable s) {
                 if (!resumed) return;
                 TdLibManager manager = TdLibManager.getInstance();
-                if (s.length() > 0) manager.sendTypingAction(chatId, activeTopicId);
+                if (s.length() > 0) {
+                    if (commentsMode) manager.sendTypingActionInThread(chatId, commentsThreadId);
+                    else manager.sendTypingAction(chatId, activeTopicId);
+                }
                 inlineHandler.removeCallbacks(inlineDebounce);
                 inlineHandler.postDelayed(inlineDebounce, 350L);
             }
@@ -276,7 +311,9 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
 
     private void maybeLoadOlder() {
         if (destroyed || showingTopics || adapter.getCount() == 0) return;
-        if (activeTopicId > 0) {
+        if (commentsMode) {
+            if (!commentsHistoryEnded && !commentsHistoryLoading) loadOlder(OLDER_HISTORY_BATCH);
+        } else if (activeTopicId > 0) {
             if (!topicHistoryEnded && topicHistoryCursor < 0) loadOlder(OLDER_HISTORY_BATCH);
         } else if (!olderHistoryEnded && historyCursor < 0) {
             loadOlder(OLDER_HISTORY_BATCH);
@@ -352,6 +389,24 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
 
     private void updateChatHeader() {
         if (headerTitle == null || destroyed) return;
+        if (commentsMode) {
+            String title = commentsCount > 0 ? "Comments (" + commentsCount + ")" : "Comments";
+            headerTitle.setText(title);
+            headerAvatarInitial.setText("C");
+            headerAvatarInitial.setVisibility(View.VISIBLE);
+            headerAvatar.setVisibility(View.GONE);
+            headerAvatar.setTag(null);
+            loadedHeaderAvatarPath = null;
+            if (commentsPreview != null && !commentsPreview.isEmpty()) {
+                headerStatus.setText(commentsPreview.replace('\n', ' '));
+                headerStatus.setVisibility(View.VISIBLE);
+            } else {
+                headerStatus.setVisibility(View.GONE);
+            }
+            ActionBar bar = getActionBar();
+            if (bar != null) bar.setTitle(title);
+            return;
+        }
         TdLibManager manager = TdLibManager.getInstance();
         ChatItem chat = manager.getChat(chatId);
         String base = (chat != null && chat.title != null && !chat.title.isEmpty()) ? chat.title
@@ -442,8 +497,7 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
     private void handleReplyButton(BotKeyboard.Button button, BotKeyboard keyboard) {
         if (button == null) return;
         if (button.type == BotKeyboard.TYPE_TEXT) {
-            if (TdLibManager.getInstance().sendFormattedMessage(chatId,
-                    TextFormatHelper.parseMarkdownForTdLib(button.text), replyToMessageId, activeTopicId)) {
+            if (sendTextPayload(TextFormatHelper.parseMarkdownForTdLib(button.text), replyToMessageId)) {
                 if (keyboard.oneTime) TdLibManager.getInstance().clearReplyKeyboard(chatId);
                 replyToMessageId = 0L;
                 tvReplyBanner.setVisibility(View.GONE);
@@ -630,18 +684,31 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         if (entry.kind != 0 || entry.id.isEmpty() || inlineQueryId == 0L) return;
         final long queryId = inlineQueryId;
         final String resultId = entry.id;
-        String tag = TdLibManager.getInstance().sendInlineResult(chatId, queryId, resultId, replyToMessageId,
-                activeTopicId, false, (requestTag, result) -> {
-                    if (!resumed) return;
-                    if (result != null && "message".equals(result.optString("@type"))) {
-                        etMessage.setText("");
-                        hideInlineResults();
-                        replyToMessageId = 0L;
-                        tvReplyBanner.setVisibility(View.GONE);
-                    } else {
-                        Toast.makeText(this, actionError(result, R.string.chat_send_unavailable), Toast.LENGTH_SHORT).show();
-                    }
-                });
+        String tag = commentsMode
+                ? TdLibManager.getInstance().sendInlineResultInThread(chatId, commentsThreadId, queryId, resultId,
+                        replyToMessageId, false, (requestTag, result) -> {
+                            if (!resumed) return;
+                            if (result != null && "message".equals(result.optString("@type"))) {
+                                etMessage.setText("");
+                                hideInlineResults();
+                                replyToMessageId = 0L;
+                                tvReplyBanner.setVisibility(View.GONE);
+                            } else {
+                                Toast.makeText(this, actionError(result, R.string.chat_send_unavailable), Toast.LENGTH_SHORT).show();
+                            }
+                        })
+                : TdLibManager.getInstance().sendInlineResult(chatId, queryId, resultId, replyToMessageId,
+                        activeTopicId, false, (requestTag, result) -> {
+                            if (!resumed) return;
+                            if (result != null && "message".equals(result.optString("@type"))) {
+                                etMessage.setText("");
+                                hideInlineResults();
+                                replyToMessageId = 0L;
+                                tvReplyBanner.setVisibility(View.GONE);
+                            } else {
+                                Toast.makeText(this, actionError(result, R.string.chat_send_unavailable), Toast.LENGTH_SHORT).show();
+                            }
+                        });
         if (tag == null) Toast.makeText(this, R.string.chat_send_unavailable, Toast.LENGTH_SHORT).show();
     }
 
@@ -686,6 +753,13 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
     }
 
     private void loadOlder(int count) {
+        if (commentsMode) {
+            if (commentsHistoryEnded || commentsHistoryLoading) return;
+            MessageItem oldest = adapter.getItem(0);
+            if (oldest == null || oldest.id <= 0) return;
+            loadCommentsHistory(oldest.id, count);
+            return;
+        }
         if (activeTopicId > 0) {
             if (topicHistoryCursor >= 0 || topicHistoryEnded) return;
             MessageItem oldest = adapter.getItem(0);
@@ -704,6 +778,16 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
     private void loadLatest() {
         focusMessageId = 0L;
         pendingJumpMessageId = 0L;
+        if (commentsMode) {
+            commentsHistoryEnded = false;
+            if (commentsHistoryTag != null) {
+                TdLibManager.getInstance().cancelAction(commentsHistoryTag);
+                commentsHistoryTag = null;
+            }
+            commentsHistoryLoading = false;
+            loadCommentsHistory(0L, INITIAL_HISTORY_LIMIT);
+            return;
+        }
         if (activeTopicId > 0) {
             topicHistoryCursor = 0L;
             topicHistoryEnded = false;
@@ -823,10 +907,26 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         });
     }
 
+    private boolean sendTextPayload(TextFormatHelper.FormattedPayload txt, long replyId) {
+        if (commentsMode) {
+            if (commentsThreadId == 0L) return false;
+            String tag = TdLibManager.getInstance().sendThreadMessage(chatId, commentsThreadId, replyId, txt,
+                    (requestTag, result) -> {
+                        if (!destroyed && result != null && "error".equals(result.optString("@type"))) {
+                            Toast.makeText(ChatActivity.this,
+                                    result.optString("message", getString(R.string.chat_send_unavailable)),
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    });
+            return tag != null;
+        }
+        return TdLibManager.getInstance().sendFormattedMessage(chatId, txt, replyId, activeTopicId);
+    }
+
     private void sendCurrentText() {
         TextFormatHelper.FormattedPayload txt = TextFormatHelper.composerText(etMessage.getText());
         if (txt.text.trim().isEmpty()) return;
-        if (!TdLibManager.getInstance().sendFormattedMessage(chatId, txt, replyToMessageId, activeTopicId)) {
+        if (!sendTextPayload(txt, replyToMessageId)) {
             Toast.makeText(ChatActivity.this, R.string.chat_send_unavailable, Toast.LENGTH_SHORT).show();
             return;
         }
@@ -850,18 +950,21 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
                     .putExtra(RecordingActivity.EXTRA_VIDEO, which == 3)
                     .putExtra(RecordingActivity.EXTRA_CHAT_ID, chatId)
                     .putExtra(RecordingActivity.EXTRA_REPLY_ID, replyToMessageId)
-                    .putExtra(RecordingActivity.EXTRA_TOPIC_ID, activeTopicId), REQ_RECORD_MESSAGE);
+                    .putExtra(RecordingActivity.EXTRA_TOPIC_ID, activeTopicId)
+                    .putExtra(RecordingActivity.EXTRA_THREAD_ID, commentsMode ? commentsThreadId : 0L), REQ_RECORD_MESSAGE);
             else if (which == 5) pickAttachment("audio/*", REQ_PICK_SONG);
             else if (which == 6) pickAttachment("*/*", REQ_PICK_FILE);
             else if (which == 7) {
                 ChatItem chat = TdLibManager.getInstance().getChat(chatId);
                 long reply = replyToMessageId;
-                PollComposer.show(this, chatId, reply, activeTopicId, chat != null && chat.isChannel, () -> clearReply(reply));
+                PollComposer.show(this, chatId, reply, activeTopicId, commentsMode ? commentsThreadId : 0L,
+                        chat != null && chat.isChannel, () -> clearReply(reply));
             } else {
                 long reply = replyToMessageId;
                 String original = etMessage.getText().toString();
                 String html = original.trim().startsWith("<") ? original : "";
-                RichPostActivity.compose(this, chatId, reply, activeTopicId, html, () -> {
+                RichPostActivity.compose(this, chatId, reply, activeTopicId, commentsMode ? commentsThreadId : 0L,
+                        html, () -> {
                     clearReply(reply);
                     if (!html.isEmpty() && original.contentEquals(etMessage.getText())) etMessage.setText("");
                 });
@@ -897,8 +1000,24 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         super.onResume();
         resumed = true;
         TdLibManager manager = TdLibManager.getInstance();
-        manager.setActiveChatId(chatId);
         manager.addListener(this);
+        if (commentsMode) {
+            adapter.setWindowLimit(MemoryBudget.messageWindowSize(), false);
+            adapter.notifyDataSetChanged();
+            updateChatHeader();
+            if (commentsThreadId != 0L) {
+                manager.setActiveChatId(chatId);
+                if (manager.getChat(chatId) == null) manager.fetchChat(chatId);
+                updateChatHeader();
+                if (adapter.getCount() == 0 && !commentsHistoryEnded) loadLatest();
+            } else {
+                resolveCommentsThread();
+            }
+            refreshSendControls();
+            invalidateOptionsMenu();
+            return;
+        }
+        manager.setActiveChatId(chatId);
         adapter.setWindowLimit(MemoryBudget.messageWindowSize(), showingOlderWindow);
         adapter.notifyDataSetChanged();
         if (manager.getChat(chatId) == null) manager.fetchChat(chatId);
@@ -940,6 +1059,15 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
             manager.cancelAction(inlineRequestTag);
             inlineRequestTag = null;
         }
+        if (commentsHistoryTag != null) {
+            manager.cancelAction(commentsHistoryTag);
+            commentsHistoryTag = null;
+            commentsHistoryLoading = false;
+        }
+        if (commentsThreadResolveTag != null) {
+            manager.cancelAction(commentsThreadResolveTag);
+            commentsThreadResolveTag = null;
+        }
         historyCursor = -1L;
         pendingJumpMessageId = 0L;
         manager.cancelAction(senderChoicesTag);
@@ -950,6 +1078,90 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         forwardLookupTag = null;
         manager.setActiveChatId(0);
         manager.removeListener(this);
+    }
+
+    private void resolveCommentsThread() {
+        if (commentsThreadResolveTag != null) return;
+        commentsThreadResolveTag = TdLibManager.getInstance().requestMessageThread(
+                commentsChannelId, commentsPostId, (tag, result) -> {
+                    if (!tag.equals(commentsThreadResolveTag)) return;
+                    commentsThreadResolveTag = null;
+                    if (destroyed || isFinishing()) return;
+                    if (result == null || !"messageThreadInfo".equals(result.optString("@type"))) {
+                        Toast.makeText(this, result != null && "error".equals(result.optString("@type"))
+                                ? result.optString("message", "Comments are unavailable for this post.")
+                                : "Comments are unavailable for this post.", Toast.LENGTH_SHORT).show();
+                        finish();
+                        return;
+                    }
+                    long linked = result.optLong("chat_id", 0L);
+                    long thread = result.optLong("message_thread_id", 0L);
+                    JSONObject replyInfo = result.optJSONObject("reply_info");
+                    commentsCount = replyInfo == null ? 0 : replyInfo.optInt("reply_count", 0);
+                    if (linked == 0L || thread == 0L) {
+                        Toast.makeText(this, "Comments are unavailable for this post.", Toast.LENGTH_SHORT).show();
+                        finish();
+                        return;
+                    }
+                    chatId = linked;
+                    commentsThreadId = thread;
+                    TdLibManager manager = TdLibManager.getInstance();
+                    if (resumed) manager.setActiveChatId(chatId);
+                    manager.fetchChat(chatId);
+                    adapter.setMessages(null);
+                    updateChatHeader();
+                    refreshSendControls();
+                    loadLatest();
+                });
+        if (commentsThreadResolveTag == null) {
+            Toast.makeText(this, "Comments are unavailable for this post.", Toast.LENGTH_SHORT).show();
+            finish();
+        }
+    }
+
+    private void loadCommentsHistory(final long fromMessageId, int limit) {
+        if (commentsThreadId == 0L || commentsHistoryLoading) return;
+        commentsHistoryLoading = true;
+        final boolean initial = fromMessageId == 0L;
+        commentsHistoryTag = TdLibManager.getInstance().requestMessageThreadHistory(
+                commentsChannelId, commentsPostId, fromMessageId, 0, limit,
+                (tag, messages, next, error) -> {
+                    if (!tag.equals(commentsHistoryTag) || destroyed) return;
+                    commentsHistoryTag = null;
+                    commentsHistoryLoading = false;
+                    if (messages == null) {
+                        if (initial) {
+                            Toast.makeText(this, error != null && "error".equals(error.optString("@type"))
+                                    ? error.optString("message", "Could not load comments.")
+                                    : "Could not load comments.", Toast.LENGTH_SHORT).show();
+                            commentsHistoryEnded = true;
+                        }
+                        return;
+                    }
+                    if (initial) {
+                        commentsHistoryEnded = messages.isEmpty();
+                        adapter.setMessages(messages);
+                        if (!messages.isEmpty()) {
+                            lvMessages.setSelection(adapter.getCount() - 1);
+                            TdLibManager.getInstance().markMessagesRead(chatId, messages.get(messages.size() - 1).id);
+                        }
+                    } else {
+                        MessageItem anchor = adapter.getItem(Math.max(0, lvMessages.getFirstVisiblePosition()));
+                        View child = lvMessages.getChildAt(0);
+                        int offset = child == null ? 0 : child.getTop() - lvMessages.getPaddingTop();
+                        adapter.prependMessages(messages);
+                        MessageItem oldest = adapter.getItem(0);
+                        commentsHistoryEnded = oldest == null || messages.isEmpty() || oldest.id == fromMessageId;
+                        if (anchor != null) {
+                            int newPosition = adapter.findPositionById(anchor.id);
+                            if (newPosition >= 0) lvMessages.setSelectionFromTop(newPosition, offset);
+                        }
+                    }
+                });
+        if (commentsHistoryTag == null) {
+            commentsHistoryLoading = false;
+            if (initial) Toast.makeText(this, "Could not load comments.", Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override
@@ -978,6 +1190,11 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         if (senderItem != null) {
             senderItem.setVisible(chat != null && (chat.isChannel || chat.isGroup));
             senderItem.setEnabled(!preparingAttachment && senderChoicesTag == null && !manager.isChangingSender(chatId));
+        }
+        if (commentsMode) {
+            if (topicsItem != null) topicsItem.setVisible(false);
+            if (newTopicItem != null) newTopicItem.setVisible(false);
+            if (senderItem != null) senderItem.setVisible(false);
         }
         MenuItem muteItem = menu.findItem(R.id.action_toggle_mute);
         if (muteItem != null) {
@@ -1098,7 +1315,91 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
     @Override
     public void onCommentsClicked(MessageItem msg) {
         if (msg == null || msg.id <= 0L) return;
-        startActivity(CommentsActivity.intent(this, chatId, msg.id, msg.getPreviewSummary()));
+        startActivity(ChatActivity.commentsIntent(this, chatId, msg.id, msg.getPreviewSummary()));
+    }
+
+    @Override
+    public void onReactionClicked(final MessageItem msg, final Reaction reaction) {
+        if (msg == null || reaction == null || msg.id <= 0L || !SettingsStore.reactionsEnabled()) return;
+        TdLibManager manager = TdLibManager.getInstance();
+        String tag = manager.setMessageReaction(msg.chatId, msg.id, reaction, (requestTag, result) -> {
+            if (destroyed || result == null) return;
+            if (!"ok".equals(result.optString("@type"))) {
+                Toast.makeText(this, result.optString("message", "Could not update reaction."),
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        if (tag == null) Toast.makeText(this, "Could not update reaction.", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void onAddReactionClicked(final MessageItem msg) {
+        if (msg == null || msg.id <= 0L || !SettingsStore.reactionsEnabled()) return;
+        if (!SettingsStore.reactionsEnabled()) return;
+        String tag = TdLibManager.getInstance().requestAvailableReactions(msg.chatId, msg.id, (requestTag, result) -> {
+            if (destroyed || isFinishing()) return;
+            if (result == null || !"availableReactions".equals(result.optString("@type"))) {
+                Toast.makeText(this, result == null ? "Telegram did not answer."
+                        : result.optString("message", "Could not load reactions."), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            final java.util.LinkedHashMap<String, Reaction> options = new java.util.LinkedHashMap<>();
+            final java.util.List<String> premiumKeys = new java.util.ArrayList<>();
+            java.util.Set<String> chosenKeys = new java.util.HashSet<>();
+            for (Reaction existing : msg.reactions) if (existing.chosen) chosenKeys.add(existing.key());
+            collectReactions(result.optJSONArray("top_reactions"), options, premiumKeys);
+            collectReactions(result.optJSONArray("recent_reactions"), options, premiumKeys);
+            collectReactions(result.optJSONArray("popular_reactions"), options, premiumKeys);
+            if (options.isEmpty()) {
+                Toast.makeText(this, "No reactions available for this message.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            final java.util.List<Reaction> list = new java.util.ArrayList<>(options.values());
+            String[] labels = new String[list.size()];
+            for (int i = 0; i < list.size(); i++) {
+                Reaction r = list.get(i);
+                labels[i] = r.label() + (premiumKeys.contains(r.key()) ? "  (Premium)" : "")
+                        + (chosenKeys.contains(r.key()) ? "  ✓" : "");
+            }
+            new AlertDialog.Builder(this).setTitle("React").setItems(labels, (dialog, which) -> {
+                Reaction selected = list.get(which);
+                if (premiumKeys.contains(selected.key()) && !TdLibManager.getInstance().isMyPremium()) {
+                    Toast.makeText(this, "Telegram Premium is required for this reaction.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                boolean remove = chosenKeys.contains(selected.key());
+                Reaction toSend = new Reaction(selected.emoji, selected.customEmojiId, selected.count, remove, selected.paid);
+                onReactionClicked(msg, toSend);
+            }).setNegativeButton(android.R.string.cancel, null).show();
+        });
+        if (tag == null) Toast.makeText(this, "Could not load reactions.", Toast.LENGTH_SHORT).show();
+    }
+
+    private static void collectReactions(JSONArray array, java.util.Map<String, Reaction> out,
+                                         java.util.List<String> premiumKeys) {
+        if (array == null) return;
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject entry = array.optJSONObject(i);
+            if (entry == null) continue;
+            JSONObject type = entry.optJSONObject("type");
+            if (type == null) continue;
+            String kind = type.optString("@type", "");
+            String emoji = "";
+            long customId = 0L;
+            boolean paid = false;
+            if ("reactionTypeEmoji".equals(kind)) emoji = type.optString("emoji", "");
+            else if ("reactionTypeCustomEmoji".equals(kind)) customId = type.optLong("custom_emoji_id", 0L);
+            else if ("reactionTypePaid".equals(kind)) paid = true;
+            else continue;
+            Reaction r = new Reaction(emoji, customId, 1, false, paid);
+            if (!out.containsKey(r.key())) out.put(r.key(), r);
+            if (entry.optBoolean("needs_premium", false) && !premiumKeys.contains(r.key())) premiumKeys.add(r.key());
+        }
+    }
+
+    @Override
+    public void onSenderAvatarUpdated(long userId) {
+        adapter.notifyDataSetChanged();
     }
 
     private void refreshSendControls() {
@@ -1109,7 +1410,9 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         btnSend.setEnabled(!blocked);
         btnAttach.setEnabled(!blocked && !preparingAttachment);
         ActionBar bar = getActionBar();
-        if (bar != null) {
+        if (commentsMode) {
+            if (bar != null) bar.setTitle(commentsCount > 0 ? "Comments (" + commentsCount + ")" : "Comments");
+        } else if (bar != null) {
             ChatItem chat = manager.getChat(chatId);
             if (chat != null && !chat.title.isEmpty()) {
                 String suffix = activeTopicId > 0 ? " / " + activeTopicName(activeTopicId) : "";
@@ -1120,6 +1423,12 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
             else if (unconfirmed) bar.setSubtitle(R.string.chat_sender_unconfirmed);
             else if (current != null && current.isChat) bar.setSubtitle(getString(R.string.chat_sending_as, senderLabel(current)));
             else bar.setSubtitle(null);
+        }
+        if (bar != null) {
+            if (commentsMode) {
+                if (changing) bar.setSubtitle(R.string.chat_sender_changing);
+                else bar.setSubtitle(null);
+            }
         }
         updateChatHeader();
     }
@@ -1233,6 +1542,10 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
                 || msg.mediaType == MessageItem.MEDIA_VIDEO_NOTE)) {
             menu.add(0, CTX_TRANSCRIBE, 2, "Transcribe voice message");
         }
+        if (msg != null && msg.id > 0L && SettingsStore.reactionsEnabled()
+                && !msg.isSending && !msg.sendFailed) {
+            menu.add(0, CTX_REACT, 2, "React…");
+        }
         if (msg != null && msg.senderUserId > 0L) {
             menu.add(0, CTX_VIEW_SENDER_PROFILE, 3, R.string.action_view_sender_profile);
         }
@@ -1320,6 +1633,9 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
             return true;
         } else if (itemId == CTX_TRANSCRIBE) {
             transcribeVoiceMessage(msg);
+            return true;
+        } else if (itemId == CTX_REACT) {
+            onAddReactionClicked(msg);
             return true;
         } else if (itemId == CTX_VIEW_SENDER_PROFILE && msg.senderUserId > 0L) {
             startActivity(UserProfileActivity.newIntent(this, msg.senderUserId));
@@ -1726,8 +2042,12 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
             return;
         }
         int id = data.getIntExtra(StickerPickerActivity.FILE_ID, 0);
-        if (TdLibManager.getInstance().sendSticker(chatId, id, data.getIntExtra(StickerPickerActivity.WIDTH, 0),
-                data.getIntExtra(StickerPickerActivity.HEIGHT, 0), glyph, replyToMessageId, activeTopicId)) {
+        int width = data.getIntExtra(StickerPickerActivity.WIDTH, 0);
+        int height = data.getIntExtra(StickerPickerActivity.HEIGHT, 0);
+        boolean sent = commentsMode
+                ? TdLibManager.getInstance().sendStickerInThread(chatId, commentsThreadId, id, width, height, glyph, replyToMessageId)
+                : TdLibManager.getInstance().sendSticker(chatId, id, width, height, glyph, replyToMessageId, activeTopicId);
+        if (sent) {
             replyToMessageId = 0L;
             tvReplyBanner.setVisibility(View.GONE);
         } else Toast.makeText(this, R.string.chat_send_unavailable, Toast.LENGTH_SHORT).show();
@@ -1737,6 +2057,7 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         String draft = etMessage.getText().toString();
         long replyId = replyToMessageId;
         int topicId = activeTopicId;
+        long threadId = commentsMode ? commentsThreadId : 0L;
         long targetChatId = chatId;
         Context context = getApplicationContext();
         preparingAttachment = true;
@@ -1751,11 +2072,19 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
                 if (mediaType == MessageItem.MEDIA_AUDIO) {
                     AudioInfo info = AudioInfo.read(attachment.file);
                     if (info == null) error = R.string.song_unreadable;
-                    else if (!manager.sendAudioMessage(targetChatId, attachment.file, info, draft.trim(), replyId, topicId)) {
-                        error = R.string.attachment_send_failed;
+                    else {
+                        boolean sent = threadId > 0L
+                                ? manager.sendAudioMessageInThread(targetChatId, threadId, attachment.file, info,
+                                        draft.trim(), replyId)
+                                : manager.sendAudioMessage(targetChatId, attachment.file, info, draft.trim(), replyId, topicId);
+                        if (!sent) error = R.string.attachment_send_failed;
                     }
-                } else if (!manager.sendMediaMessage(targetChatId, mediaType, attachment.file, draft.trim(), replyId, topicId)) {
-                    error = R.string.attachment_send_failed;
+                } else {
+                    boolean sent = threadId > 0L
+                            ? manager.sendMediaMessageInThread(targetChatId, threadId, mediaType, attachment.file,
+                                    draft.trim(), replyId)
+                            : manager.sendMediaMessage(targetChatId, mediaType, attachment.file, draft.trim(), replyId, topicId);
+                    if (!sent) error = R.string.attachment_send_failed;
                 }
             } catch (IOException | RuntimeException e) {
                 error = R.string.attachment_unreadable;
@@ -1784,6 +2113,7 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
         String draft = etMessage.getText().toString();
         long replyId = replyToMessageId;
         int topicId = activeTopicId;
+        long threadId = commentsMode ? commentsThreadId : 0L;
         long targetChatId = chatId;
         Context context = getApplicationContext();
         preparingAttachment = true;
@@ -1809,18 +2139,24 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
                     TdLibManager manager = TdLibManager.getInstance();
                     String request;
                     if (files.size() == 1) {
-                        request = manager.sendMediaMessage(targetChatId, MessageItem.MEDIA_PHOTO, files.get(0),
-                                draft.trim(), replyId, topicId) ? "ok" : null;
+                        boolean sent = threadId > 0L
+                                ? manager.sendMediaMessageInThread(targetChatId, threadId, MessageItem.MEDIA_PHOTO,
+                                        files.get(0), draft.trim(), replyId)
+                                : manager.sendMediaMessage(targetChatId, MessageItem.MEDIA_PHOTO, files.get(0),
+                                        draft.trim(), replyId, topicId);
+                        request = sent ? "ok" : null;
                     } else {
-                        request = manager.sendMediaAlbum(targetChatId, files, draft.trim(), replyId, topicId,
-                                (tag, result) -> {
-                                    if (destroyed || isFinishing()) return;
-                                    if (result != null && "error".equals(result.optString("@type"))) {
-                                        Toast.makeText(ChatActivity.this,
-                                                actionError(result, R.string.attachment_send_failed),
-                                                Toast.LENGTH_SHORT).show();
-                                    }
-                                });
+                        TdLibManager.ActionReply albumReply = (tag, result) -> {
+                            if (destroyed || isFinishing()) return;
+                            if (result != null && "error".equals(result.optString("@type"))) {
+                                Toast.makeText(ChatActivity.this,
+                                        actionError(result, R.string.attachment_send_failed),
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        };
+                        request = threadId > 0L
+                                ? manager.sendMediaAlbumInThread(targetChatId, threadId, files, draft.trim(), replyId, albumReply)
+                                : manager.sendMediaAlbum(targetChatId, files, draft.trim(), replyId, topicId, albumReply);
                     }
                     if (request == null) error = R.string.attachment_send_failed;
                     else started = true;
@@ -1851,6 +2187,12 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
     @Override public void onAuthorizationStateChanged(String stateType, String extraHint) {}
     @Override public void onConnectionStateChanged(String stateText) {}
     @Override public void onChatsUpdated() {
+        if (commentsMode) {
+            updateChatHeader();
+            refreshSendControls();
+            invalidateOptionsMenu();
+            return;
+        }
         ChatItem chat = TdLibManager.getInstance().getChat(chatId);
         if (chat != null && chat.isForum && !showingTopics && activeTopicId == 0 && adapter.getCount() == 0) {
             showTopicList(false);
@@ -1889,6 +2231,28 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
 
     @Override
     public void onNewMessage(MessageItem message) {
+        if (message == null) return;
+        if (commentsMode) {
+            if (message.chatId != chatId) return;
+            boolean belongs = message.messageThreadId == commentsThreadId
+                    || message.replyToMessageId == commentsThreadId || message.isOutgoing;
+            if (!belongs) return;
+            if (adapter.findPositionById(message.id) >= 0) {
+                adapter.replaceEditedMessage(message);
+                return;
+            }
+            boolean atBottom = lvMessages.getLastVisiblePosition() >= adapter.getCount() - 2;
+            adapter.appendMessage(message);
+            if (!message.isOutgoing) {
+                commentsCount++;
+                updateChatHeader();
+            }
+            if (atBottom) {
+                lvMessages.setSelection(adapter.getCount() - 1);
+                if (!message.isOutgoing) TdLibManager.getInstance().markMessagesRead(chatId, message.id);
+            }
+            return;
+        }
         if (message.chatId == chatId) {
             if (message.forumTopicId > 0) {
                 if (showingTopics) {
@@ -2053,6 +2417,7 @@ public class ChatActivity extends Activity implements UpdateListener, MessageAda
     public void onMessagesDeleted(long deletedChatId, long[] messageIds) {
         if (deletedChatId == chatId) {
             adapter.removeMessages(messageIds);
+            if (commentsMode) return;
             ChatItem chat = TdLibManager.getInstance().getChat(chatId);
             if (chat != null && chat.isForum && showingTopics) TdLibManager.getInstance().requestForumTopics(chatId, true);
         }

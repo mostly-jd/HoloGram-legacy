@@ -35,4 +35,5 @@ public interface UpdateListener {
     default void onInlineQueryResults(String tag, JSONObject result) {}
     default void onChatActionUpdated(long chatId) {}
     default void onReplyKeyboardUpdated(long chatId) {}
+    default void onSenderAvatarUpdated(long userId) {}
 }

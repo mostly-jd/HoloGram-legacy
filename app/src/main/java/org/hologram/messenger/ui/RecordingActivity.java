@@ -49,6 +49,7 @@ public final class RecordingActivity extends Activity implements TextureView.Sur
     public static final String EXTRA_CHAT_ID = "record_chat_id";
     public static final String EXTRA_REPLY_ID = "record_reply_id";
     public static final String EXTRA_TOPIC_ID = "record_topic_id";
+    public static final String EXTRA_THREAD_ID = "record_thread_id";
     private static final int PERMISSIONS = 303;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -251,29 +252,33 @@ public final class RecordingActivity extends Activity implements TextureView.Sur
         long chat = getIntent().getLongExtra(EXTRA_CHAT_ID, 0L);
         long replyTo = getIntent().getLongExtra(EXTRA_REPLY_ID, 0L);
         int topicId = getIntent().getIntExtra(EXTRA_TOPIC_ID, 0);
-        sendingTag = TdLibManager.getInstance().sendRecording(chat, result, duration, RoundVideoRecording.SIDE, video,
-                replyTo, topicId,
-                (tag, response) -> {
-                    if (!tag.equals(sendingTag)) return;
-                    sendingTag = null;
-                    boolean accepted = response != null && "message".equals(response.optString("@type"));
-                    // An explicit rejection releases our file. A timeout is ambiguous; keep it for TDLib.
-                    transferred |= accepted || response == null;
-                    if (destroyed) {
-                        if (!transferred) discardResult();
-                        return;
-                    }
-                    if (accepted) {
-                        setResult(RESULT_OK);
-                        finish();
-                    } else {
-                        if (response != null) Log.w("RecordingActivity", "Send failed: " + response);
-                        status.setText(response != null && response.optInt("code") != 406
-                                ? response.optString("message", getString(R.string.attachment_send_failed))
-                                : getString(R.string.attachment_send_failed));
-                        updateButtons();
-                    }
-                });
+        long threadId = getIntent().getLongExtra(EXTRA_THREAD_ID, 0L);
+        TdLibManager.ActionReply sendReply = (tag, response) -> {
+            if (!tag.equals(sendingTag)) return;
+            sendingTag = null;
+            boolean accepted = response != null && "message".equals(response.optString("@type"));
+            // An explicit rejection releases our file. A timeout is ambiguous; keep it for TDLib.
+            transferred |= accepted || response == null;
+            if (destroyed) {
+                if (!transferred) discardResult();
+                return;
+            }
+            if (accepted) {
+                setResult(RESULT_OK);
+                finish();
+            } else {
+                if (response != null) Log.w("RecordingActivity", "Send failed: " + response);
+                status.setText(response != null && response.optInt("code") != 406
+                        ? response.optString("message", getString(R.string.attachment_send_failed))
+                        : getString(R.string.attachment_send_failed));
+                updateButtons();
+            }
+        };
+        sendingTag = threadId > 0L
+                ? TdLibManager.getInstance().sendRecordingInThread(chat, threadId, result, duration,
+                        RoundVideoRecording.SIDE, video, replyTo, sendReply)
+                : TdLibManager.getInstance().sendRecording(chat, result, duration, RoundVideoRecording.SIDE, video,
+                        replyTo, topicId, sendReply);
         status.setText(sendingTag == null ? R.string.attachment_send_failed : R.string.message_sending);
         if (sendingTag == null) Log.w("RecordingActivity", "sendRecording returned null (chat=" + chat + " video=" + video
                 + " duration=" + duration + " size=" + (result == null ? -1 : result.length()) + ")");

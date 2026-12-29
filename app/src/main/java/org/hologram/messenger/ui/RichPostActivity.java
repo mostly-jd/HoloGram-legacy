@@ -72,6 +72,10 @@ public final class RichPostActivity extends Activity {
     }
 
     static void compose(Activity context, long chatId, long replyId, int topicId, String draft, Runnable sent) {
+        compose(context, chatId, replyId, topicId, 0L, draft, sent);
+    }
+
+    static void compose(Activity context, long chatId, long replyId, int topicId, long threadId, String draft, Runnable sent) {
         EditText source = new EditText(context);
         source.setTypeface(Typeface.MONOSPACE);
         source.setGravity(Gravity.TOP);
@@ -99,18 +103,31 @@ public final class RichPostActivity extends Activity {
                         send.setEnabled(true);
                         return;
                     }
-                    String tag = TdLibManager.getInstance().sendRichPost(chatId, parsed, replyId, topicId, (request, result) -> {
-                        if (context.isFinishing()) return;
-                        if (result != null && "message".equals(result.optString("@type"))) {
-                            sent.run();
-                            dialog.dismiss();
-                        } else if (dialog.isShowing()) {
-                            send.setEnabled(true);
-                            source.setError(result != null && result.optInt("code") != 406
-                                    ? result.optString("message", context.getString(R.string.rich_post_send_failed))
-                                    : context.getString(R.string.rich_post_send_failed));
-                        }
-                    });
+                    String tag = threadId > 0L
+                            ? TdLibManager.getInstance().sendRichPostInThread(chatId, threadId, parsed, replyId, (request, result) -> {
+                                if (context.isFinishing()) return;
+                                if (result != null && "message".equals(result.optString("@type"))) {
+                                    sent.run();
+                                    dialog.dismiss();
+                                } else if (dialog.isShowing()) {
+                                    send.setEnabled(true);
+                                    source.setError(result != null && result.optInt("code") != 406
+                                            ? result.optString("message", context.getString(R.string.rich_post_send_failed))
+                                            : context.getString(R.string.rich_post_send_failed));
+                                }
+                            })
+                            : TdLibManager.getInstance().sendRichPost(chatId, parsed, replyId, topicId, (request, result) -> {
+                                if (context.isFinishing()) return;
+                                if (result != null && "message".equals(result.optString("@type"))) {
+                                    sent.run();
+                                    dialog.dismiss();
+                                } else if (dialog.isShowing()) {
+                                    send.setEnabled(true);
+                                    source.setError(result != null && result.optInt("code") != 406
+                                            ? result.optString("message", context.getString(R.string.rich_post_send_failed))
+                                            : context.getString(R.string.rich_post_send_failed));
+                                }
+                            });
                     if (tag == null) {
                         send.setEnabled(true);
                         source.setError(context.getText(R.string.rich_post_send_failed));

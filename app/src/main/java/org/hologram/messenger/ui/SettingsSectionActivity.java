@@ -637,6 +637,10 @@ public class SettingsSectionActivity extends SettingsBaseActivity {
         });
         addSwitch("Send with Enter", "Pressing Enter sends the message; Shift+Enter inserts a new line",
                 SettingsStore.sendOnEnter(), (button, checked) -> SettingsStore.setSendOnEnter(this, checked));
+        addSwitch("Show sender profile photos", "Show rounded-square sender avatars next to incoming messages",
+                SettingsStore.showSenderAvatars(), (button, checked) -> SettingsStore.setShowSenderAvatars(this, checked));
+        addSwitch("Telegram reactions", "Show reaction chips and allow adding/removing reactions",
+                SettingsStore.reactionsEnabled(), (button, checked) -> SettingsStore.setReactionsEnabled(this, checked));
         addSection("MEDIA");
         addSwitch("Save to gallery", "Allow saving received media to Downloads/gallery from the viewer",
                 SettingsStore.saveToGallery(), (button, checked) -> SettingsStore.setSaveToGallery(this, checked));

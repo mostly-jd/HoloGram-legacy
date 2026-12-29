@@ -25,6 +25,10 @@ final class PollComposer {
     }
 
     static void show(Context context, long chatId, long replyId, int topicId, boolean channel, Runnable sent) {
+        show(context, chatId, replyId, topicId, 0L, channel, sent);
+    }
+
+    static void show(Context context, long chatId, long replyId, int topicId, long threadId, boolean channel, Runnable sent) {
         LinearLayout form = new LinearLayout(context);
         form.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(16 * context.getResources().getDisplayMetrics().density);
@@ -96,18 +100,31 @@ final class PollComposer {
                 explanation.setError(context.getText(R.string.poll_explanation_lines));
                 return;
             }
-            String tag = TdLibManager.getInstance().sendPoll(chatId, title, options, anonymous.isChecked(),
-                    !quiz.isChecked() && multiple.isChecked(), answer, note, replyId, topicId, (request, result) -> {
-                        if (result != null && "message".equals(result.optString("@type"))) {
-                            sent.run();
-                            dialog.dismiss();
-                        } else if (dialog.isShowing()) {
-                            submit.setEnabled(true);
-                            Toast.makeText(context, result != null && result.optInt("code") != 406
-                                    ? result.optString("message", context.getString(R.string.poll_send_failed))
-                                    : context.getString(R.string.poll_send_failed), Toast.LENGTH_SHORT).show();
-                        }
-                    });
+            String tag = threadId > 0L
+                    ? TdLibManager.getInstance().sendPollInThread(chatId, threadId, title, options, anonymous.isChecked(),
+                            !quiz.isChecked() && multiple.isChecked(), answer, note, replyId, (request, result) -> {
+                                if (result != null && "message".equals(result.optString("@type"))) {
+                                    sent.run();
+                                    dialog.dismiss();
+                                } else if (dialog.isShowing()) {
+                                    submit.setEnabled(true);
+                                    Toast.makeText(context, result != null && result.optInt("code") != 406
+                                            ? result.optString("message", context.getString(R.string.poll_send_failed))
+                                            : context.getString(R.string.poll_send_failed), Toast.LENGTH_SHORT).show();
+                                }
+                            })
+                    : TdLibManager.getInstance().sendPoll(chatId, title, options, anonymous.isChecked(),
+                            !quiz.isChecked() && multiple.isChecked(), answer, note, replyId, topicId, (request, result) -> {
+                                if (result != null && "message".equals(result.optString("@type"))) {
+                                    sent.run();
+                                    dialog.dismiss();
+                                } else if (dialog.isShowing()) {
+                                    submit.setEnabled(true);
+                                    Toast.makeText(context, result != null && result.optInt("code") != 406
+                                            ? result.optString("message", context.getString(R.string.poll_send_failed))
+                                            : context.getString(R.string.poll_send_failed), Toast.LENGTH_SHORT).show();
+                                }
+                            });
             if (tag != null) submit.setEnabled(false);
             else Toast.makeText(context, R.string.poll_send_failed, Toast.LENGTH_SHORT).show();
         });
